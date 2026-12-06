@@ -1,0 +1,12 @@
+Selected model is a bag of 1 models. You will see that many progress bars per track.
+Separated tracks will be stored in /home/agent/work/drumextract/data/eval/stems/htdemucs/_tmp/htdemucs
+Separating track /home/agent/work/drumextract/data/eval/audio/mdb/mdb_Punk_mix.wav
+mdb_Punk wall_s(incl. lock wait)=533
+Selected model is a bag of 1 models. You will see that many progress bars per track.
+Separated tracks will be stored in /home/agent/work/drumextract/data/eval/stems/htdemucs/_tmp/htdemucs
+Separating track /home/agent/work/drumextract/data/eval/audio/mdb/mdb_Rockabilly_mix.wav
+mdb_Rockabilly wall_s(incl. lock wait)=817
+Selected model is a bag of 1 models. You will see that many progress bars per track.
+Separated tracks will be stored in /home/agent/work/drumextract/data/eval/stems/htdemucs/_tmp/htdemucs
+Separating track /home/agent/work/drumextract/data/eval/audio/mdb/mdb_Britpop_mix.wav
+mdb_Britpop wall_s(incl. lock wait)=542

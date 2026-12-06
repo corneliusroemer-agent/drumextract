@@ -1,0 +1,5 @@
+{"label": "base_2s_s1", "wall_s": 43.42, "peak_rss_mb": 1295, "rc": 0, "load_before": 4.2021484375}
+{"label": "base_2s_s1_rep", "wall_s": 74.58, "peak_rss_mb": 1290, "rc": 0, "load_before": 7.4189453125}
+{"label": "full4_s1", "wall_s": 34.14, "peak_rss_mb": 1269, "rc": 0, "load_before": 1.97021484375}
+{"label": "2s_s0", "wall_s": 74.35, "cpu_s": 184.4, "peak_rss_mb": 1279, "rc": 0, "load_before": 4.0439453125}
+{"label": "2s_s2", "wall_s": 2.81, "cpu_s": 3.8, "peak_rss_mb": 471, "rc": -15, "load_before": 3.72314453125}
