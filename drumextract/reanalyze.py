@@ -17,6 +17,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("jobs", nargs="*")
     ap.add_argument("--reset-edits", action="store_true")
+    ap.add_argument("--reset-settings", action="store_true")
     a = ap.parse_args(argv)
     ids = a.jobs or [p.name for p in JOBS_DIR.iterdir() if (p / "job.json").exists()]
     for jid in ids:
@@ -33,7 +34,8 @@ def main(argv=None):
         an = beats(job.root / "original.wav", m["duration"], hits)
         an.update(duration=m["duration"], transcriber="ADTOF Frame_RNN (PyTorch port)")
         job.write("analysis.json", an)
-        job.write("settings.json", {"resolution": (job.read("settings.json") or {}).get("resolution", 16)})
+        if a.reset_settings or not job.read("settings.json"):
+            job.write("settings.json", {"resolution": 16})
         job.update(transcriber=an["transcriber"])
         print(jid, m["name"], len(hits), "hits", an["beat_tracker"], an["bpm"], "BPM, bar 1 at", an["origin"])
 

@@ -24,7 +24,7 @@ THREADS = int(os.environ.get("DRUMEXTRACT_THREADS", "4"))
 
 SR, FPS = 44100, 100
 COLS = ("BD", "SD", "TT", "HH", "CY")                 # model output order (GM 35, 38, 47, 42, 49)
-THRESHOLDS = {"BD": 0.22, "SD": 0.24, "TT": 0.32, "HH": 0.22, "CY": 0.30}  # ADTOF defaults; see report
+THRESHOLDS = {"BD": 0.22, "SD": 0.10, "TT": 0.40, "HH": 0.22, "CY": 0.30}  # SD, TT tuned for Demucs stems (eval/tune_thresholds.py); others ADTOF defaults
 CHUNK_S, OVERLAP_S = 60.0, 5.0                        # bounded memory for long tracks
 
 
