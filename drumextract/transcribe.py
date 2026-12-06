@@ -103,6 +103,9 @@ def _velocities(mag: np.ndarray, frames: np.ndarray, lane: str) -> np.ndarray:
 def transcribe(drums_wav: str | Path, thresholds: dict[str, float] | None = None) -> list[Hit]:
     import librosa
     y, _ = librosa.load(str(drums_wav), sr=SR, mono=True)
+    peak = float(np.abs(y).max()) if len(y) else 0.0
+    if peak > 1e-6:  # the model is level-sensitive: quiet stems give near-zero activations (topic 02)
+        y = y * (10 ** (-1 / 20) / peak)
     mag = stft_mag(y)
     act = activations(mag)
     thr = {**THRESHOLDS, **(thresholds or {})}
