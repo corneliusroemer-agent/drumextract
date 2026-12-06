@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>DrumExtract</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="app.css">
+<header class="top">
+  <h1><a href="#">DrumExtract</a></h1>
+  <span class="sub">drum stem, transcription and a score that follows the music</span>
+</header>
+<main>
+  <section id="home">
+    <form id="upload" class="card">
+      <h2>New song</h2>
+      <input id="file" type="file" accept=".mp3,.wav,.flac,.m4a,.ogg,.opus,.aac,.mp4,.webm" required>
+      <button type="submit">Upload and process</button>
+      <span id="upload-status" class="muted"></span>
+    </form>
+    <div class="card">
+      <h2>Jobs</h2>
+      <table id="jobs"><thead><tr><th>Song</th><th>Length</th><th>Status</th><th></th></tr></thead><tbody></tbody></table>
+    </div>
+  </section>
+  <section id="job" hidden>
+    <div class="jobhead">
+      <a href="#" class="back">← all jobs</a>
+      <h2 id="job-title"></h2>
+      <span id="job-info" class="muted"></span>
+    </div>
+    <div id="settings" class="card settings">
+      <label>Grid <select id="s-mode"><option value="tracked">follow tracked beats</option><option value="fixed">fixed BPM</option></select></label>
+      <label>BPM <input id="s-bpm" type="number" step="0.1" min="20" max="400"></label>
+      <label>First bar at (s) <input id="s-origin" type="number" step="0.01"></label>
+      <label>Beats/bar <select id="s-bpb"><option>2</option><option>3</option><option selected>4</option><option>5</option><option>6</option><option>7</option></select></label>
+      <label>Grid <select id="s-res"><option value="8">1/8</option><option value="12">1/8 triplets</option><option value="16" selected>1/16</option><option value="24">1/16 triplets</option><option value="32">1/32</option></select></label>
+      <button id="s-auto" type="button" title="Back to the analysed values">Auto</button>
+      <span class="exports">Export:
+        <a data-export="midi">MIDI</a> · <a data-export="midi-quantized">MIDI (quantized)</a> · <a data-export="tab">ASCII tab</a> · <a data-export="musicxml">MusicXML</a> · <a data-audio="drums">drum stem</a>
+      </span>
+      <button id="reset-hits" type="button" title="Discard edits and restore the automatic transcription">Reset edits</button>
+    </div>
+    <p class="hint muted">Click a cell in a lane to add or remove a hit (saved automatically). Click the bar numbers or waveform to seek. Space = play/pause.
+      Lanes: CY cymbals/ride · HH hi-hat · TT toms · SD snare · BD kick.</p>
+    <div id="player"></div>
+  </section>
+  <section id="progress" hidden class="card">
+    <a href="#" class="back">← all jobs</a>
+    <h2 id="p-title"></h2>
+    <div class="bar"><div id="p-bar"></div></div>
+    <p id="p-stage" class="muted"></p>
+    <pre id="p-error" hidden></pre>
+  </section>
+</main>
+<script type="module" src="app.js"></script>
+</html>

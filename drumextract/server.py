@@ -83,8 +83,8 @@ def job_result(job_id: str):
         "hits_auto": job.read("hits_auto.json"),
         "analysis": job.read("analysis.json"),
         "settings": job.read("settings.json"),
+        "grid": export.grid_from(job.read("analysis.json"), job.read("settings.json")),
         "audio": {k: f"/api/jobs/{job_id}/audio/{k}" for k in TRACKS},
-        "peaks": f"/api/jobs/{job_id}/peaks",
     }
 
 
@@ -92,6 +92,8 @@ def job_result(job_id: str):
 async def save_hits(job_id: str, request: Request):
     job = _done(job_id)
     body = await request.json()
+    if isinstance(body, dict):
+        body = body.get("hits", [])
     try:
         hits = sorted((Hit.from_json(h) for h in body), key=lambda h: (h.time, h.lane))
     except (KeyError, TypeError, ValueError) as exc:
@@ -116,12 +118,7 @@ async def save_settings(job_id: str, request: Request):
     body = await request.json()
     settings = export.clean_settings(body, job.read("analysis.json"))
     job.write("settings.json", settings)
-    return settings
-
-
-@app.get("/api/jobs/{job_id}/peaks")
-def job_peaks(job_id: str):
-    return FileResponse(_done(job_id).root / "peaks.json", media_type="application/json")
+    return export.grid_from(job.read("analysis.json"), settings)
 
 
 @app.get("/api/jobs/{job_id}/audio/{track}")
@@ -129,7 +126,7 @@ def job_audio(job_id: str, track: str):
     if track not in TRACKS:
         raise HTTPException(404, "unknown track")
     job = _done(job_id)
-    for ext, mime in ((".m4a", "audio/mp4"), (".ogg", "audio/ogg"), (".wav", "audio/wav")):
+    for ext, mime in ((".ogg", "audio/ogg"), (".wav", "audio/wav")):
         p = job.root / (TRACKS[track] + ext)
         if p.exists():
             # FileResponse answers HTTP Range requests, so the browser can stream/seek.
