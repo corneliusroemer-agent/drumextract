@@ -529,7 +529,8 @@ export class Score {
     return i;
   }
   _scrollTo(svg) {
-    const c = this.container, top = svg.offsetTop - c.offsetTop;
+    // SVG elements have no offsetTop; measure against the scroll container instead
+    const c = this.container, top = svg.getBoundingClientRect().top - c.getBoundingClientRect().top + c.scrollTop;
     if (top < c.scrollTop || top + svg.clientHeight > c.scrollTop + c.clientHeight) c.scrollTop = Math.max(0, top - 8);
   }
 }

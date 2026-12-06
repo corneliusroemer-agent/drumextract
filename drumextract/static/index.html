@@ -28,12 +28,16 @@
       <span id="job-info" class="muted"></span>
     </div>
     <div id="settings" class="card settings">
-      <label>Grid <select id="s-mode"><option value="tracked">follow tracked beats</option><option value="fixed">fixed BPM</option></select></label>
-      <label>BPM <input id="s-bpm" type="number" step="0.1" min="20" max="400"></label>
-      <label>First bar at (s) <input id="s-origin" type="number" step="0.01"></label>
-      <label>Beats/bar <select id="s-bpb"><option>2</option><option>3</option><option selected>4</option><option>5</option><option>6</option><option>7</option></select></label>
-      <label>Grid <select id="s-res"><option value="8">1/8</option><option value="12">1/8 triplets</option><option value="16" selected>1/16</option><option value="24">1/16 triplets</option><option value="32">1/32</option></select></label>
-      <button id="s-auto" type="button" title="Back to the analysed values">Auto</button>
+      <label>Grid <select id="s-mode"><option value="tracked">tempo map (tracked beats)</option><option value="fixed">fixed BPM</option></select></label>
+      <span class="fixed-only"><label>BPM <input id="s-bpm" type="number" step="0.01" min="20" max="400"></label>
+      <label>bar 1 at (s) <input id="s-fd" type="number" step="0.005"></label></span>
+      <label>Tempo <select id="s-tf"><option value="0.5">×½</option><option value="1" selected>×1</option><option value="2">×2</option></select></label>
+      <label>Beats/bar <select id="s-meter"><option value="0">auto</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option></select></label>
+      <span>Bar lines <button type="button" id="s-ph-" title="Move bar lines one beat earlier">◀ beat</button><span id="s-ph">0</span><button type="button" id="s-ph+" title="Move bar lines one beat later">beat ▶</button></span>
+      <label>Nudge (ms) <input id="s-nudge" type="number" step="5" min="-500" max="500" value="0"></label>
+      <label>Cells <select id="s-res"><option value="8">1/8</option><option value="12">1/8 triplets</option><option value="16" selected>1/16</option><option value="24">1/16 triplets</option><option value="32">1/32</option></select></label>
+      <button id="s-auto" type="button" title="Back to the analysed grid">Auto</button>
+      <span id="grid-summary" class="muted"></span>
       <span class="exports">Export:
         <a data-export="midi">MIDI</a> · <a data-export="midi-quantized">MIDI (quantized)</a> · <a data-export="tab">ASCII tab</a> · <a data-export="musicxml">MusicXML</a> · <a data-audio="drums">drum stem</a>
       </span>

@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 import os
 import shutil
+from urllib.parse import quote
 from pathlib import Path
 
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
@@ -138,20 +139,20 @@ def job_audio(job_id: str, track: str):
 def job_export(job_id: str, kind: str):
     job = _done(job_id)
     hits = [Hit.from_json(h) for h in job.read("hits.json", [])]
-    grid = export.grid_from(job.read("analysis.json"), job.read("settings.json"))
+    a, st = job.read("analysis.json"), job.read("settings.json")
     stem = Path(job.meta()["name"]).stem or "drums"
     if kind == "midi":
-        data, mime, ext = export.midi_bytes(hits, grid), "audio/midi", "mid"
+        data, mime, ext = export.midi_bytes(hits, a, st), "audio/midi", "mid"
     elif kind == "midi-quantized":
-        data, mime, ext = export.midi_bytes(hits, grid, quantize=True), "audio/midi", "quantized.mid"
+        data, mime, ext = export.midi_bytes(hits, a, st, quantize=True), "audio/midi", "quantized.mid"
     elif kind == "tab":
-        data, mime, ext = export.ascii_tab(hits, grid).encode(), "text/plain; charset=utf-8", "txt"
+        data, mime, ext = export.ascii_tab(hits, a, st).encode(), "text/plain; charset=utf-8", "txt"
     elif kind == "musicxml":
-        data, mime, ext = export.musicxml(hits, grid, title=stem).encode(), "application/vnd.recordare.musicxml+xml", "musicxml"
+        data, mime, ext = export.musicxml(hits, a, st, title=stem).encode(), "application/vnd.recordare.musicxml+xml", "musicxml"
     else:
         raise HTTPException(404, "unknown export")
     return Response(data, media_type=mime,
-                    headers={"Content-Disposition": f'attachment; filename="{stem}.{ext}"'})
+                    headers={"Content-Disposition": "attachment; filename*=UTF-8''" + quote(f"{stem}.{ext}")})
 
 
 @app.get("/api/health")

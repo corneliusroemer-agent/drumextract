@@ -3,9 +3,29 @@ name = "drumextract"
 version = "0.3.0"
 requires-python = ">=3.11,<3.12"
 dependencies = [
-  "fastapi>=0.110", "uvicorn>=0.29", "python-multipart", "numpy<2", "scipy", "soundfile",
-  "librosa>=0.10.2,<0.12", "pretty_midi", "mir_eval", "imageio-ffmpeg",
-  "torch==2.5.1", "torchaudio==2.5.1", "demucs==4.0.1", "playwright",
+  "fastapi>=0.110",
+  "uvicorn>=0.29",
+  "python-multipart",
+  "numpy<2",
+  "scipy",
+  "soundfile",
+  "librosa>=0.10.2,<0.12",
+  "pretty_midi",
+  "mir_eval",
+  "imageio-ffmpeg",
+  "torch==2.5.1",
+  "torchaudio==2.5.1",
+  "demucs==4.0.1",
+  "playwright",
+  "beat-this>=1.1.0",
+  "rotary-embedding-torch>=0.9.2",
+  "einops>=0.8.2",
+  "soxr>=1.2.0",
 ]
 [tool.uv]
 package = false
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]

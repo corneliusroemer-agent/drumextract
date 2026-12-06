@@ -79,7 +79,7 @@ async function openJob(id) {
   $('job-title').textContent = meta.name;
   const a = res.analysis;
   $('job-info').textContent = `${fmtDur(meta.duration)} · ${a.transcriber} · beats: ${a.beat_tracker} · processed in ${meta.elapsed}s`;
-  fillSettings(res.grid.settings);
+  fillSettings(res.grid);
   for (const el of document.querySelectorAll('[data-export]')) el.href = `/api/jobs/${id}/export/${el.dataset.export}`;
   for (const el of document.querySelectorAll('[data-audio]')) el.href = `/api/jobs/${id}/audio/${el.dataset.audio}`;
   $('player').replaceChildren();
@@ -92,19 +92,26 @@ async function openJob(id) {
   document.body.dataset.ready = '1';
 }
 
-function fillSettings(s) {
-  $('s-mode').value = s.mode; $('s-bpm').value = s.bpm.toFixed(2); $('s-origin').value = s.origin.toFixed(3);
-  $('s-bpb').value = String(s.beats_per_bar); $('s-res').value = String(s.resolution);
+let settings = null;
+function fillSettings(grid) {
+  const s = settings = grid.settings, g = grid.summary;
+  $('s-mode').value = s.mode; $('s-bpm').value = s.bpm; $('s-fd').value = s.first_downbeat;
+  $('s-tf').value = String(s.tempo_factor); $('s-meter').value = String(s.meter); $('s-ph').textContent = ` ${s.phase > 0 ? '+' : ''}${s.phase} `;
+  $('s-nudge').value = Math.round(s.nudge * 1000); $('s-res').value = String(s.resolution);
+  for (const el of document.querySelectorAll('.fixed-only')) el.hidden = s.mode !== 'fixed';
+  $('grid-summary').textContent = `≈${g.median_bpm} BPM (${g.bpm_range[0]}–${g.bpm_range[1]}) · ${g.meter}/4 · bar 1 at ${g.first_downbeat.toFixed(2)} s · ${g.source}`;
 }
 async function saveSettings(body) {
   const grid = await api(`/api/jobs/${current}/settings`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-  fillSettings(grid.settings);
+  fillSettings(grid);
   player?.setGrid(grid.cells);  // re-render the score only; audio keeps playing
 }
-const readSettings = () => ({ mode: $('s-mode').value, bpm: Number($('s-bpm').value), origin: Number($('s-origin').value),
-                              beats_per_bar: Number($('s-bpb').value), resolution: Number($('s-res').value) });
-for (const id of ['s-mode', 's-bpm', 's-origin', 's-bpb', 's-res']) $(id).addEventListener('change', () => saveSettings(readSettings()));
-$('s-auto').onclick = () => saveSettings({ auto: true });
+const readSettings = () => ({ ...settings, mode: $('s-mode').value, bpm: Number($('s-bpm').value), first_downbeat: Number($('s-fd').value),
+  tempo_factor: Number($('s-tf').value), meter: Number($('s-meter').value), nudge: Number($('s-nudge').value) / 1000, resolution: Number($('s-res').value) });
+for (const id of ['s-mode', 's-bpm', 's-fd', 's-tf', 's-meter', 's-nudge', 's-res']) $(id).addEventListener('change', () => saveSettings(readSettings()));
+$('s-ph-').onclick = () => saveSettings({ ...readSettings(), phase: settings.phase - 1 });
+$('s-ph+').onclick = () => saveSettings({ ...readSettings(), phase: settings.phase + 1 });
+$('s-auto').onclick = () => saveSettings({ auto: true, resolution: Number($('s-res').value) });
 $('reset-hits').onclick = async () => {
   if (!confirm('Discard all edits?')) return;
   player?.setHits(await api(`/api/jobs/${current}/hits/reset`, { method: 'POST' }));
