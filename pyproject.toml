@@ -1,0 +1,11 @@
+[project]
+name = "drumextract"
+version = "0.3.0"
+requires-python = ">=3.11,<3.12"
+dependencies = [
+  "fastapi>=0.110", "uvicorn>=0.29", "python-multipart", "numpy<2", "scipy", "soundfile",
+  "librosa>=0.10.2,<0.12", "pretty_midi", "mir_eval", "imageio-ffmpeg",
+  "torch==2.5.1", "torchaudio==2.5.1", "demucs==4.0.1", "playwright",
+]
+[tool.uv]
+package = false

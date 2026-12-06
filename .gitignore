@@ -1,0 +1,7 @@
+data/
+.venv/
+.heavy.lock
+jobs/
+__pycache__/
+*.pyc
+input/

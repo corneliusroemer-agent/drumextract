@@ -1,0 +1,8 @@
+streamlit>=1.40,<2
+librosa>=0.10.2,<0.12
+numpy>=1.26,<2
+soundfile>=0.12
+pretty_midi>=0.2.10
+demucs==4.0.1
+torch==2.5.1
+torchaudio==2.5.1
