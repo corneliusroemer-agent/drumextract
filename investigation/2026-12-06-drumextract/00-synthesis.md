@@ -20,6 +20,7 @@ Entry point for the investigation of 2026-12-06. Topics 01–04 were cut short w
 |---|---|---|
 | Eval data | MDB Drums (23 real songs) as headline, ENST-Drums (64 sequences) as second set; 50 ms window, micro F over all onsets | All three datasets are non-commercial (CC BY-NC-SA / BY-NC-ND): local evaluation only, never in the app or screenshots |
 | Transcription | **ADTOF Frame_RNN (PyTorch port)** replaces the v0.2 FFT-ratio classifier; v0.2 kept as fallback | On the Demucs stem (the app's input), macro F BD/SD/HH: **0.85 vs 0.67** (MDB), **0.80 vs 0.60** (all 87) [07]. Full mix MDB 0.80 vs 0.34 [02, reproduced by the coordinator: 0.803]. Adds toms (F 0.38–0.42) and cymbals (0.78–0.85). ~0.5 s per audio minute on CPU. Licence: weights CC BY-NC-SA 4.0 (non-commercial) |
+| Thresholds | ADTOF SD 0.24 → 0.10, TT 0.32 → 0.40 for Demucs-stem input; BD/HH/CY keep defaults | Only lanes whose F rises on both MDB and ENST were moved (`eval/tune_thresholds.py`). Shipped transcriber on Demucs stems, macro BD/SD/HH: **MDB 0.862, ENST 0.809, all 87 0.821** vs v0.2 0.666 / 0.572 / 0.597 (coordinator, `eval/results/final_*`). In-sample gain over untuned: MDB 0.858 → 0.862, ENST 0.791 → 0.809 |
 | Input level | Peak-normalise the stem to −1 dBFS before ADTOF | Quiet stems give near-zero activations [02]; MDB drum-only 0.877 → 0.884, mix 0.803 → 0.804 (coordinator rerun) |
 | Beats/grid | **beat_this `final0`** (MIT code and weights) on the full mix → beats + downbeats → piecewise-linear tempo map (03's `grid.py`); librosa + kick/snare phase as fallback | v0.2's librosa grid: downbeat F 0.133 on 120 GTZAN clips, tempo within 4 % on 64 % [03]. beat_this accuracy **not measured here** (one-clip smoke test only). 9.5 s for a 3-min song on the box, 0.73 GB RSS (coordinator) |
 | Separation | `htdemucs`, two-stem, default shifts 1 / overlap 0.25, CLI subprocess with tqdm progress parsing | 36–38 s per 30 s clip on an idle box (baseline); 130 s for a 3-min song in the app. Two-stem does not save compute [04]. No SDR measured. `--shifts 0` gives reproducible stems [07]; not switched yet |
@@ -40,7 +41,7 @@ Entry point for the investigation of 2026-12-06. Topics 01–04 were cut short w
 
 ## Open questions
 
-- **ADTOF thresholds for stem input.** On the stem ADTOF is high-precision, low-recall: BD P 0.95 / R 0.75 and SD P 0.95 / R 0.58 over all 87 tracks [07]. Lowering the BD/SD thresholds is the next likely gain. Tune on one dataset, test on the other.
+- **BD recall on stems** stays at 0.76 (P 0.95). ENST and MDB disagree on the BD threshold (0.06 vs 0.22), so it was left at the default; a third annotated set would settle it.
 - beat_this vs madmom vs librosa downbeat accuracy (03's `run_all.sh mix` is ready).
 - Demucs `--shifts 0` (reproducible, same cost) and the `htdemucs_ft` drums-only sub-model ([04] idea, unmeasured).
 - dettato-drums (Apache-2.0) as a permissively licensed alternative to ADTOF [02].
