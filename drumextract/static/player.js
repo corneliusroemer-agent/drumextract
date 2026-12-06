@@ -591,7 +591,10 @@ export async function createPlayer(root, opts) {
   });
   follow.addEventListener('change', () => { score.follow = follow.checked; });
 
+  const drumsCard = h('div', { class: 'dx-track dx-drums' });   // drum stem + transcription: one shared card
+  mixer.append(drumsCard);
   for (const t of tracks) {
+    if (t.id === 'drums' || t.id === 'synth') continue;
     const vol = h('input', { type: 'range', min: -40, max: 6, step: 1, value: t.db, class: `dx-vol dx-vol-${t.id}` });
     const mute = h('input', { type: 'checkbox', class: `dx-mute dx-mute-${t.id}` });
     mute.checked = t.muted;
@@ -608,6 +611,43 @@ export async function createPlayer(root, opts) {
   const synthDef = tracks.find(t => t.id === 'synth');
   for (const t of tracks) if (t.id !== 'synth') engine.addBus(t.id, t.db, t.muted);
   const synth = new Synth(engine, { db: synthDef?.db ?? -6, muted: synthDef?.muted ?? false });
+
+  // A/B crossfade between drum stem and transcription: an extra GainNode after each track's own
+  // volume/mute gain, so sources keep running (no gap, no restart) and sync is untouched.
+  const xf = {};
+  for (const id of ['drums', 'synth']) {
+    const t = engine.tracks.get(id);
+    xf[id] = new GainNode(engine.ctx, { gain: id === 'drums' ? 1 : 0 });
+    t.gain.disconnect(); t.gain.connect(xf[id]); xf[id].connect(engine.master);
+  }
+  let xfPos = 0;   // 0 = drum stem only, 1 = transcription only
+  const xfSlider = h('input', { type: 'range', min: 0, max: 1, step: 0.01, value: 0, class: 'dx-xfade', 'aria-label': 'Crossfade drum stem to transcription' });
+  const abBtn = h('button', { class: 'dx-ab', title: 'Flip between drum stem and transcription (T)' }, 'A/B');
+  const hearing = h('span', { class: 'dx-hearing' });
+  let drumsDb = 0;  // overall Drums volume, scales stem and transcription together
+  const drumsVol = h('input', { type: 'range', min: -40, max: 6, step: 1, value: 0, class: 'dx-vol dx-vol-drumsgroup', 'aria-label': 'Drums volume' });
+  const drumsVal = h('span', { class: 'dx-db' }, '0 dB');
+  const setXfade = (x, ramp = 0.005) => {
+    xfPos = clamp(Number(x), 0, 1);
+    const now = engine.ctx.currentTime, a = Math.cos(xfPos * Math.PI / 2), b = Math.sin(xfPos * Math.PI / 2), v = dbToGain(drumsDb);
+    for (const [id, g] of [['drums', a * v], ['synth', b * v]]) {   // equal power; 5 ms ramp avoids clicks
+      const p = xf[id].gain; p.cancelScheduledValues(now); p.setValueAtTime(p.value, now); p.linearRampToValueAtTime(g < 1e-4 ? 0 : g, now + ramp);
+    }
+    xfSlider.value = xfPos;
+    const who = xfPos <= 0.02 ? 'Drum stem' : xfPos >= 0.98 ? 'Transcription' : `mix ${Math.round(100 * a * a)}% stem / ${Math.round(100 * b * b)}% transcription`;
+    hearing.textContent = `Hearing: ${who}`;
+    hearing.dataset.side = xfPos <= 0.02 ? 'A' : xfPos >= 0.98 ? 'B' : 'mix';
+    root.dataset.ab = hearing.dataset.side;
+  };
+  const flipAB = () => setXfade(xfPos < 0.5 ? 1 : 0);
+  xfSlider.addEventListener('input', () => setXfade(xfSlider.value, 0.02));
+  abBtn.addEventListener('click', flipAB);
+  drumsVol.addEventListener('input', () => { drumsDb = Number(drumsVol.value); drumsVal.textContent = `${drumsDb} dB`; setXfade(xfPos, 0.02); });
+  drumsCard.append(
+    h('div', { class: 'dx-drumsrow' }, h('span', { class: 'dx-name' }, 'Drums'), drumsVol, drumsVal, abBtn, hearing),
+    h('div', { class: 'dx-drumsrow' }, h('span', { class: 'dx-abl dx-abl-a' }, 'A: Drum stem'), xfSlider,
+      h('span', { class: 'dx-abl dx-abl-b' }, 'B: Transcription'), h('small', { class: 'dx-abhint' }, 'T = flip')));
+  setXfade(0);
   const eager = tracks.filter(t => t.id !== 'synth' && opts.stems[t.id] && !(t.lazy && t.muted));
   status.textContent = 'loading audio...';
   const t0 = performance.now();
@@ -634,11 +674,15 @@ export async function createPlayer(root, opts) {
     raf = requestAnimationFrame(frame);
   };
   raf = requestAnimationFrame(frame);
-  const onKey = e => { if (e.code === 'Space' && !/INPUT|SELECT|TEXTAREA|BUTTON/.test(document.activeElement?.tagName)) { e.preventDefault(); engine.toggle(); } };
+  const onKey = e => {
+    const typing = /INPUT|SELECT|TEXTAREA|BUTTON/.test(document.activeElement?.tagName) && !(document.activeElement?.type === 'range' || document.activeElement?.type === 'checkbox');
+    if (e.code === 'Space' && !/INPUT|SELECT|TEXTAREA|BUTTON/.test(document.activeElement?.tagName)) { e.preventDefault(); engine.toggle(); }
+    else if (e.code === 'KeyT' && !e.ctrlKey && !e.metaKey && !e.altKey && !typing) { e.preventDefault(); flipAB(); }
+  };
   document.addEventListener('keydown', onKey);
 
   return {
-    engine, synth, score, waveform, loadMs,
+    engine, synth, score, waveform, loadMs, setXfade, flipAB, get xfade() { return xfPos; }, xfGain: xf, get drumsDb() { return drumsDb; },
     get hits() { return hits; },
     setGrid(cells) { score.setGrid(cells); score.setHits(hits); },          // settings change: audio untouched
     setHits(hs) { hits = hs.slice(); score.setHits(hits); synth.setHits(hits); },
