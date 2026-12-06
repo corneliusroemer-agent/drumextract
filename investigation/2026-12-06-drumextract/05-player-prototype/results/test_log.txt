@@ -1,0 +1,13 @@
+PASS load {"loadMs": 220.30000000074506, "sr": 44100, "dur": 30, "tracks": [["drums", true, 0, false], ["no_drums", true, -18, false], ["mix", false, 0, true], ["synth", false, -6, false]], "renderMs": 20.600000001490116, "rows": 4, "outLat": 0.032, "baseLat": 0.01, "wall_s": 0.54, "errors": []}
+PASS highlight_follows_clock_1x {"slope_pos_per_ctx_s": 1.0, "slope_pos_per_wall_s": 0.8925, "cell_match_frac": 1.0, "max_cell_offset": 0, "cells": [-1, 36]}
+PASS speed_075 {"slope_pos_per_ctx_s": 0.75, "slope_pos_per_wall_s": 0.69, "cell_match_frac": 0.88}
+PASS synth_sync {"at_1x": {"lag_ms": 0.73, "resolution_ms": 0.73, "blocks": 6740, "note": "1.0x"}, "at_075x": {"lag_ms": 0.73, "resolution_ms": 0.73, "blocks": 6724, "note": "0.75x"}, "sched_err_max_s": 0, "n_sched": 7}
+PASS seek {"ctx": 13.75201814058957, "perf": 15091.10000000149, "pos": 20.184471314625853, "clock": 20.210425170068028, "cell": 157, "exp": 157}
+PASS mute {"rms_all_muted": 0, "rms_drums_only": 0.44862513483488725, "gains": {"drums": 1, "no_drums": 0, "mix": 0, "synth": 0}}
+PASS lazy_original {"mix_loaded_while_playing": true}
+PASS regrid_keeps_audio {"same_source_node": true, "pos_advance": 0.4092517006802723, "ctx_advance": 0.4092517006802723, "cells_after": 197}
+PASS edit_toggle_and_post {"hits": [174, 175, 174], "synth_updated": true, "drawn_user_hits": 1, "posts": [175, 174]}
+score timing {'score_render_ms': 81.09999999776483, 'cells': 2396, 'hits': 1740, 'svg_nodes': 2422, 'update_ms_per_frame': 0.6600000001490116}
+PASS scale_5min {"score_render_ms": 81.09999999776483, "cells": 2396, "hits": 1740, "svg_nodes": 2422, "update_ms_per_frame": 0.6600000001490116, "offline_synth_ms": {"30s_174hits": 314.5, "300s_1740hits": 3719.699999999255}}
+PASS no_page_errors {"errors": []}
+ALL PASSED []

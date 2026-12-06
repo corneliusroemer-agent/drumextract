@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>DrumExtract player prototype</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  body { font: 14px system-ui, sans-serif; color: #182333; margin: 0; background: #f6f7f9; }
+  header { padding: 10px 14px; background: #fff; border-bottom: 1px solid #dde1e7; }
+  h1 { font-size: 16px; margin: 0 0 6px; }
+  #settings label { margin-right: 12px; } #settings input { width: 64px; }
+  #app { padding: 0 14px 14px; }
+  .dx-transport { display: flex; gap: 10px; align-items: center; padding: 10px 0; position: sticky; top: 0; background: #f6f7f9; z-index: 2; }
+  .dx-play { width: 72px; padding: 6px; font-weight: 600; }
+  .dx-pos { font-variant-numeric: tabular-nums; width: 110px; }
+  .dx-seek { flex: 1; }
+  .dx-status { color: #5b6b80; min-width: 120px; }
+  .dx-mixer { display: grid; grid-template-columns: repeat(4, minmax(180px, 1fr)); gap: 8px; margin-bottom: 10px; }
+  .dx-track { background: #fff; border: 1px solid #dde1e7; border-radius: 6px; padding: 6px 8px; display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; align-items: center; }
+  .dx-name { font-weight: 600; } .dx-db { color: #5b6b80; font-size: 12px; }
+  .dx-scorebox { height: 460px; overflow: auto; background: #fff; border: 1px solid #dde1e7; border-radius: 6px; position: relative; }
+  .dx-row { display: block; margin: 6px 2px 10px; cursor: pointer; user-select: none; }
+  .dx-bg { fill: #fbfcfd; }
+  .dx-grid { stroke: #e3e7ec; stroke-width: 1; fill: none; }
+  .dx-beat { stroke: #b9c2ce; stroke-width: 1; fill: none; }
+  .dx-bar { stroke: #4a5768; stroke-width: 1.5; fill: none; }
+  .dx-lane { font-size: 11px; fill: #4a5768; font-weight: 600; }
+  .dx-barno { font-size: 10px; fill: #7a8798; }
+  .dx-hl { fill: #2563eb; fill-opacity: .13; }
+  .dx-playhead { stroke: #2563eb; stroke-width: 1.5; }
+  .dx-wave { fill: #64748b; fill-opacity: .55; }
+  .dx-hit { stroke: none; } .dx-BD { fill: #b45309; } .dx-SD { fill: #2563eb; } .dx-HH { fill: #0f766e; } .dx-TT { fill: #7c3aed; } .dx-CY { fill: #be185d; }
+  .dx-user { stroke: #111; stroke-width: 1.2; }
+</style>
+<header>
+  <h1>DrumExtract player prototype</h1>
+  <div id="settings">
+    <small>Grid settings (stand-in for the server's tempo map; re-renders the score, audio keeps playing):</small><br>
+    <label>BPM <input id="bpm" type="number" value="120" step="0.1"></label>
+    <label>Offset s <input id="offset" type="number" value="0.5" step="0.01"></label>
+    <label>Cells/beat <select id="sub"><option>2</option><option>3</option><option selected>4</option></select></label>
+    <label>Bars/row <select id="bpr"><option>2</option><option selected>4</option><option>8</option></select></label>
+    <small>Click a lane cell to add/remove a hit; click the bar-number strip or the waveform to seek; Space = play/pause.</small>
+  </div>
+</header>
+<div id="app"></div>
+<script type="module">
+  import { createPlayer } from './player.js';
+
+  // In the app, cells come from the server (topic 03); this local fixed-tempo version only exercises re-rendering.
+  function makeCells(bpm, offset, sub, duration) {
+    const step = 60 / bpm / sub, cells = [];
+    for (let i = 0; offset + i * step < duration; i++)
+      cells.push({ t: offset + i * step, bar: Math.floor(i / (4 * sub)), beat: Math.floor(i / sub) % 4, sub: i % sub });
+    return cells;
+  }
+  const data = await (await fetch('media/hits.json')).json();
+  const player = await createPlayer(document.getElementById('app'), {
+    stems: { drums: 'media/drums.wav', no_drums: 'media/no_drums.wav', mix: 'media/mix.wav' },
+    hits: data.hits, cells: data.cells, saveUrl: 'api/hits',
+  });
+  const $ = id => document.getElementById(id);
+  const regrid = () => {
+    player.score.barsPerRow = Number($('bpr').value);
+    player.setGrid(makeCells(Number($('bpm').value), Number($('offset').value), Number($('sub').value), player.engine.duration));
+  };
+  for (const id of ['bpm', 'offset', 'sub', 'bpr']) $(id).addEventListener('change', regrid);
+  window.player = player;
+  window.makeCells = makeCells;
+  document.body.dataset.ready = '1';
+</script>
+</html>

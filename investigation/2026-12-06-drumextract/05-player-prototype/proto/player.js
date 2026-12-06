@@ -1,0 +1,646 @@
+// DrumExtract browser player. Plain ES module, no dependencies, no build step.
+//
+// Modules (each usable on its own):
+//   AudioEngine  one AudioContext clock; one AudioBuffer per stem; play/pause/seek/rate; per-track dB + mute
+//   Synth        lookahead scheduler that plays the hit list through short synthesized drum voices
+//   Waveform     min/max peaks (from a decoded AudioBuffer, or from server JSON of the same shape)
+//   Score        editable lane grid (rows = BD/SD/HH/TT/CY, columns = grid cells) with highlight + waveform
+//   createPlayer glue: controls, mixer, rAF loop, save-on-edit
+//
+// Data in:  { stems: {drums, no_drums, mix} urls, hits: [{t, lane, vel}], cells: [{t, bar, beat, sub}] }
+// The clock: position(ctxTime) = anchor.pos + (ctxTime - anchor.ctx) * rate. Every consumer (sources,
+// synth, highlight) derives from that one mapping, so nothing can drift; seek/rate just move the anchor.
+
+export const LANES = ['CY', 'HH', 'TT', 'SD', 'BD'];   // display order, top to bottom
+export const LANE_NAMES = { CY: 'Cymbal', HH: 'Hi-hat', TT: 'Toms', SD: 'Snare', BD: 'Kick' };
+export const dbToGain = db => (db <= -60 ? 0 : Math.pow(10, db / 20));
+const START_DELAY = 0.03;  // s; lets every source of a (re)start be scheduled for the same render quantum
+
+function lowerBound(arr, x, key = v => v) {
+  let lo = 0, hi = arr.length;
+  while (lo < hi) { const m = (lo + hi) >> 1; if (key(arr[m]) < x) lo = m + 1; else hi = m; }
+  return lo;
+}
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+
+async function fetchWithProgress(url, onBytes) {
+  const resp = await fetch(url);
+  if (!resp.ok) throw new Error(`${url}: HTTP ${resp.status}`);
+  const total = Number(resp.headers.get('Content-Length')) || 0;
+  if (!resp.body || !onBytes) return resp.arrayBuffer();
+  const reader = resp.body.getReader(), chunks = [];
+  let got = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value); got += value.length; onBytes(got, total);
+  }
+  const out = new Uint8Array(got);
+  let o = 0; for (const c of chunks) { out.set(c, o); o += c.length; }
+  return out.buffer;
+}
+
+// ---------------------------------------------------------------- AudioEngine
+export class AudioEngine {
+  constructor({ ctx, sampleRate } = {}) {
+    this.ctx = ctx || new AudioContext(sampleRate ? { latencyHint: 'interactive', sampleRate } : { latencyHint: 'interactive' });
+    this.master = new GainNode(this.ctx);
+    this.master.connect(this.ctx.destination);
+    this.tracks = new Map();     // id -> {id, gain, buffer, src, db, muted, loading}
+    this.duration = 0;
+    this.rate = 1;
+    this.playing = false;
+    this._a = { ctx: 0, pos: 0, rate: 1 };  // current anchor
+    this._prev = null;                       // previous anchor, valid until _a.ctx (rate changes only)
+    this._listeners = new Set();
+  }
+
+  on(fn) { this._listeners.add(fn); return () => this._listeners.delete(fn); }
+  _emit(type, detail) { for (const fn of this._listeners) fn(type, detail); }
+
+  // --- clock
+  positionAt(ctxTime) {
+    if (!this.playing) return this._a.pos;
+    const a = (ctxTime < this._a.ctx && this._prev) ? this._prev : this._a;
+    return a.pos + Math.max(0, ctxTime - a.ctx) * a.rate;
+  }
+  get position() { return this.positionAt(this.ctx.currentTime); }
+  ctxTimeOf(pos) {   // inverse mapping, for scheduling
+    const a = (this._prev && pos < this._a.pos) ? this._prev : this._a;
+    return a.ctx + (pos - a.pos) / a.rate;
+  }
+  // position the listener hears now (ctx.currentTime runs ahead of the speaker by the output latency)
+  audiblePosition() {
+    if (!this.playing) return this._a.pos;
+    let t = this.ctx.currentTime;
+    const ts = this.ctx.getOutputTimestamp ? this.ctx.getOutputTimestamp() : null;
+    if (ts && ts.contextTime > 0) t = ts.contextTime + (performance.now() - ts.performanceTime) / 1000;
+    return clamp(this.positionAt(Math.min(t, this.ctx.currentTime)), 0, this.duration);
+  }
+
+  // --- tracks
+  addBus(id, db = 0, muted = false) {
+    if (this.tracks.has(id)) return this.tracks.get(id);
+    const t = { id, gain: new GainNode(this.ctx, { gain: 0 }), buffer: null, src: null, db, muted, loading: null };
+    t.gain.connect(this.master);
+    this.tracks.set(id, t);
+    this._applyGain(t, true);
+    return t;
+  }
+  // stems: [{id, url, db, muted}]; resolves when all are decoded. Safe to call while playing:
+  // a track that arrives late starts in sync at the current position.
+  load(stems, onProgress) {
+    return Promise.all(stems.map(s => {
+      const t = this.addBus(s.id, s.db ?? 0, s.muted ?? false);
+      if (t.buffer || t.loading) return t.loading;
+      t.loading = (async () => {
+        const ab = await fetchWithProgress(s.url, onProgress && ((got, total) => onProgress(s.id, got, total)));
+        t.buffer = await this.ctx.decodeAudioData(ab);
+        this.duration = Math.max(this.duration, t.buffer.duration);
+        if (this.playing) this._startTrack(t, this.ctx.currentTime + START_DELAY);
+        this._emit('loaded', s.id);
+      })();
+      return t.loading;
+    }));
+  }
+  setVolume(id, db) { const t = this.tracks.get(id); t.db = db; this._applyGain(t); this._emit('mix', id); }
+  setMute(id, muted) { const t = this.tracks.get(id); t.muted = muted; this._applyGain(t); this._emit('mix', id); }
+  _applyGain(t, now = false) {
+    const g = t.muted ? 0 : dbToGain(t.db);
+    if (now) t.gain.gain.value = g;
+    else t.gain.gain.setTargetAtTime(g, this.ctx.currentTime, 0.01);  // 10 ms smoothing, no zipper clicks
+  }
+
+  // --- transport
+  _startTrack(t, when) {
+    if (!t.buffer) return;
+    const pos = this.positionAt(when);
+    if (pos >= t.buffer.duration) return;
+    const src = new AudioBufferSourceNode(this.ctx, { buffer: t.buffer, playbackRate: this.rate });
+    src.connect(t.gain);
+    src.onended = () => src.disconnect();
+    src.start(when, pos);
+    t.src = src;
+  }
+  _startAll(pos, when) {
+    this._a = { ctx: when, pos, rate: this.rate };
+    this.playing = true;
+    for (const t of this.tracks.values()) this._startTrack(t, when);
+  }
+  _stopAll(when) {
+    for (const t of this.tracks.values()) if (t.src) { try { t.src.stop(when); } catch (e) { /* not started */ } t.src = null; }
+  }
+  async play() {
+    if (this.playing) return;
+    await this.ctx.resume();
+    if (this._a.pos >= this.duration - 0.01) this._a.pos = 0;
+    this._prev = null;
+    this._startAll(this._a.pos, this.ctx.currentTime + START_DELAY);
+    this._emit('play');
+  }
+  pause() {
+    if (!this.playing) return;
+    const pos = clamp(this.position, 0, this.duration);
+    this._stopAll();
+    this.playing = false;
+    this._prev = null;
+    this._a = { ctx: this.ctx.currentTime, pos, rate: this.rate };
+    this._emit('pause');
+  }
+  toggle() { return this.playing ? this.pause() : this.play(); }
+  seek(pos) {
+    pos = clamp(pos, 0, this.duration);
+    this._prev = null;
+    if (this.playing) {
+      const when = this.ctx.currentTime + START_DELAY;
+      this._stopAll(when);
+      this._startAll(pos, when);
+    } else {
+      this._a = { ctx: this.ctx.currentTime, pos, rate: this.rate };
+    }
+    this._emit('seek', pos);
+  }
+  // Rate change = restart every source at the exact position the clock reaches at `when`, at the new
+  // rate. Sample-accurate (AudioParam automation of playbackRate would only be quantum-accurate).
+  // Note: AudioBufferSourceNode changes pitch with rate (tape-style).
+  setRate(rate) {
+    if (rate === this.rate) return;
+    if (this.playing) {
+      const when = this.ctx.currentTime + START_DELAY;
+      const pos = this.positionAt(when);
+      this._prev = { ...this._a };
+      this._stopAll(when);
+      this.rate = rate;
+      this._startAll(pos, when);
+    } else {
+      this.rate = rate;
+      this._a = { ...this._a, rate };
+    }
+    this._emit('rate', rate);
+  }
+  // call from the UI loop; stops at the end of the longest track
+  checkEnded() {
+    if (this.playing && this.duration && this.position >= this.duration) {
+      this.pause();
+      this._a.pos = this.duration;
+      this._emit('ended');
+    }
+  }
+}
+
+// ---------------------------------------------------------------- Synth
+let _noise = new WeakMap();
+function noiseBuffer(ctx) {
+  if (!_noise.has(ctx)) {
+    const b = new AudioBuffer({ length: ctx.sampleRate, sampleRate: ctx.sampleRate, numberOfChannels: 1 });
+    const x = b.getChannelData(0);
+    for (let i = 0; i < x.length; i++) x[i] = Math.random() * 2 - 1;
+    _noise.set(ctx, b);
+  }
+  return _noise.get(ctx);
+}
+function env(ctx, out, t, peak, decay, attack = 0.001) {
+  const g = new GainNode(ctx, { gain: 0 });
+  g.gain.setValueAtTime(0, t);
+  g.gain.linearRampToValueAtTime(peak, t + attack);
+  g.gain.exponentialRampToValueAtTime(0.0005, t + attack + decay);
+  g.connect(out);
+  return g;
+}
+function noise(ctx, t, dur) {
+  const s = new AudioBufferSourceNode(ctx, { buffer: noiseBuffer(ctx) });
+  s.start(t, Math.random() * 0.5); s.stop(t + dur);
+  return s;
+}
+function osc(ctx, type, t, dur, f0, f1, fTime) {
+  const o = new OscillatorNode(ctx, { type, frequency: f0 });
+  if (f1) { o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + fTime); }
+  o.start(t); o.stop(t + dur);
+  return o;
+}
+// Each voice works on any BaseAudioContext (so the same code can pre-render into an OfflineAudioContext).
+// Returns the source nodes so a scheduled voice can be cancelled.
+export const VOICES = {
+  BD(ctx, out, t, v) { const o = osc(ctx, 'sine', t, 0.4, 160, 45, 0.1); o.connect(env(ctx, out, t, v, 0.35)); return [o]; },
+  SD(ctx, out, t, v) {
+    const n = noise(ctx, t, 0.25), o = osc(ctx, 'triangle', t, 0.15, 190);
+    n.connect(new BiquadFilterNode(ctx, { type: 'bandpass', frequency: 1800, Q: 0.7 })).connect(env(ctx, out, t, v * 0.9, 0.17));
+    o.connect(env(ctx, out, t, v * 0.5, 0.08));
+    return [n, o];
+  },
+  HH(ctx, out, t, v) {
+    const n = noise(ctx, t, 0.08);
+    n.connect(new BiquadFilterNode(ctx, { type: 'highpass', frequency: 7000 })).connect(env(ctx, out, t, v * 0.6, 0.045));
+    return [n];
+  },
+  TT(ctx, out, t, v) { const o = osc(ctx, 'sine', t, 0.35, 200, 110, 0.2); o.connect(env(ctx, out, t, v * 0.8, 0.3)); return [o]; },
+  CY(ctx, out, t, v) {
+    const n = noise(ctx, t, 1.0);
+    n.connect(new BiquadFilterNode(ctx, { type: 'highpass', frequency: 5000 })).connect(env(ctx, out, t, v * 0.45, 0.9, 0.002));
+    return [n];
+  },
+};
+
+export class Synth {
+  // Plays hits through engine bus `busId`. Each hit is scheduled at engine.ctxTimeOf(hit.t), i.e. on the
+  // same clock mapping as the stems, so it stays in sync at any rate (voices keep their pitch).
+  constructor(engine, { busId = 'synth', db = -6, muted = false, lookahead = 0.2, hiddenLookahead = 1.5, interval = 25 } = {}) {
+    this.engine = engine;
+    this.ctx = engine.ctx;
+    this.out = engine.addBus(busId, db, muted).gain;
+    this.lookahead = lookahead; this.hiddenLookahead = hiddenLookahead;
+    this.hits = [];
+    this._next = 0;
+    this._voices = [];       // {end, nodes}
+    this.log = null;         // set to [] to record {t, lane, when} (tests)
+    engine.on(type => { if (type === 'play' || type === 'seek' || type === 'rate' || type === 'pause') this._reset(); });
+    this._timer = setInterval(() => this._schedule(), interval);
+  }
+  setHits(hits) { this.hits = hits.slice().sort((a, b) => a.t - b.t); this._reset(); }
+  destroy() { clearInterval(this._timer); this._cancel(); }
+  _cancel() { for (const v of this._voices) for (const n of v.nodes) { try { n.stop(); } catch (e) { /* ok */ } } this._voices = []; }
+  _reset() {
+    this._cancel();
+    const e = this.engine;
+    const from = e.playing ? e.positionAt(this.ctx.currentTime) : e.position;
+    this._next = lowerBound(this.hits, from - 1e-6, h => h.t);
+    this._schedule();
+  }
+  _schedule() {
+    const e = this.engine;
+    if (!e.playing) return;
+    const now = this.ctx.currentTime;
+    this._voices = this._voices.filter(v => v.end > now);
+    // background tabs clamp timers to >= 1 s, so look further ahead when hidden
+    const ahead = (typeof document !== 'undefined' && document.hidden) ? this.hiddenLookahead : this.lookahead;
+    const horizon = e.positionAt(now + ahead);
+    while (this._next < this.hits.length && this.hits[this._next].t < horizon) {
+      const h = this.hits[this._next++];
+      const when = e.ctxTimeOf(h.t);
+      if (when < now - 0.01) continue;    // late (timer stalled): drop rather than flam
+      const voice = VOICES[h.lane];
+      if (!voice) continue;
+      const nodes = voice(this.ctx, this.out, Math.max(when, now), clamp((h.vel ?? 100) / 127, 0.05, 1));
+      this._voices.push({ end: when + 1.2, nodes });
+      if (this.log) this.log.push({ t: h.t, lane: h.lane, when });
+    }
+  }
+}
+
+// Offline alternative: render the whole hit list into one AudioBuffer (then play it as a normal stem).
+// Rendered in short segments: Chromium processes every connected node on every render quantum, started
+// or not, so one OfflineAudioContext holding all voices of a song is quadratic-ish and very slow.
+export async function renderHits(hits, duration, sampleRate = 44100, segment = 4) {
+  const tail = 1.2, n = Math.ceil((duration + tail) * sampleRate);
+  const out = new AudioBuffer({ length: n, sampleRate, numberOfChannels: 1 });
+  const y = out.getChannelData(0);
+  for (let s0 = 0; s0 < duration; s0 += segment) {
+    const hs = hits.filter(h => h.t >= s0 && h.t < s0 + segment);
+    if (!hs.length) continue;
+    const ctx = new OfflineAudioContext({ numberOfChannels: 1, length: Math.ceil((segment + tail) * sampleRate), sampleRate });
+    for (const h of hs) VOICES[h.lane]?.(ctx, ctx.destination, h.t - s0, clamp((h.vel ?? 100) / 127, 0.05, 1));
+    const x = (await ctx.startRendering()).getChannelData(0), o = Math.round(s0 * sampleRate);
+    for (let i = 0, e = Math.min(x.length, n - o); i < e; i++) y[o + i] += x[i];
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- Waveform
+export class Waveform {
+  constructor({ pps, min, max }) { this.pps = pps; this.min = min; this.max = max; }
+  // pps = peaks per second; 200 => 5 ms resolution, 60k pairs for 5 min
+  static fromAudioBuffer(buf, pps = 200) {
+    const per = Math.max(1, Math.round(buf.sampleRate / pps)), n = Math.ceil(buf.length / per);
+    const mn = new Float32Array(n), mx = new Float32Array(n);
+    const chans = [];
+    for (let c = 0; c < buf.numberOfChannels; c++) chans.push(buf.getChannelData(c));
+    for (let p = 0; p < n; p++) {
+      let lo = 0, hi = 0;
+      const e = Math.min(buf.length, (p + 1) * per);
+      for (const x of chans) for (let i = p * per; i < e; i++) { const v = x[i]; if (v < lo) lo = v; else if (v > hi) hi = v; }
+      mn[p] = lo; mx[p] = hi;
+    }
+    return new Waveform({ pps: buf.sampleRate / per, min: mn, max: mx });
+  }
+  static fromJSON(j) { return new Waveform({ pps: j.pps, min: Float32Array.from(j.min), max: Float32Array.from(j.max) }); }
+  // filled SVG path between x0..x1 px; tOf(x) maps pixel -> seconds (piecewise linear for tempo maps)
+  pathD(x0, x1, tOf, yMid, half) {
+    const top = [], bot = [];
+    const n = this.min.length;
+    let peak = 1e-6;
+    const cols = [];
+    for (let x = x0; x < x1; x++) {
+      const a = Math.max(0, Math.floor(tOf(x) * this.pps)), b = Math.min(n, Math.max(a + 1, Math.ceil(tOf(x + 1) * this.pps)));
+      let lo = 0, hi = 0;
+      for (let i = a; i < b; i++) { if (this.min[i] < lo) lo = this.min[i]; if (this.max[i] > hi) hi = this.max[i]; }
+      cols.push([x, lo, hi]);
+    }
+    for (const [, lo, hi] of cols) peak = Math.max(peak, hi, -lo);
+    const s = half / Math.max(peak, 0.25);   // mild per-row normalisation, quiet rows stay quiet
+    for (const [x, lo, hi] of cols) { top.push(`${x},${(yMid - hi * s).toFixed(1)}`); bot.push(`${x},${(yMid - lo * s).toFixed(1)}`); }
+    return top.length ? `M${top.join('L')}L${bot.reverse().join('L')}Z` : '';
+  }
+}
+
+// ---------------------------------------------------------------- Score
+const SVGNS = 'http://www.w3.org/2000/svg';
+function el(parent, tag, attrs = {}, text) {
+  const e = document.createElementNS(SVGNS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (text !== undefined) e.textContent = text;
+  if (parent) parent.appendChild(e);
+  return e;
+}
+
+export class Score {
+  // container: a scrollable element. onEdit(hits, change) fires after a toggle; onSeek(t) on header/waveform click.
+  constructor(container, { barsPerRow = 4, laneH = 18, waveH = 40, labelW = 34, lanes = LANES, onEdit, onSeek } = {}) {
+    Object.assign(this, { container, barsPerRow, laneH, waveH, labelW, lanes, onEdit, onSeek });
+    this.cells = []; this.hits = []; this.waveform = null;
+    this.follow = true;
+    this._cur = -2; this._curRow = -1;
+    container.classList.add('dx-score');
+    container.addEventListener('click', e => this._click(e));
+  }
+  setWaveform(w) { this.waveform = w; this.render(); }
+  setGrid(cells) { this.cells = cells.slice().sort((a, b) => a.t - b.t); this.render(); }
+  setHits(hits) { this.hits = hits.slice(); this._assign(); this._drawAllHits(); }
+
+  // nearest cell for every hit; cellMap: cell index -> {lane: hit}
+  _assign() {
+    const T = this.cells.map(c => c.t);
+    this.cellMap = new Map();
+    for (const h of this.hits) {
+      let i = lowerBound(T, h.t);
+      if (i === T.length || (i > 0 && h.t - T[i - 1] < T[i] - h.t)) i--;
+      if (i < 0) continue;
+      if (!this.cellMap.has(i)) this.cellMap.set(i, {});
+      this.cellMap.get(i)[h.lane] = h;
+    }
+  }
+  render() {
+    const t0 = performance.now();
+    this.container.replaceChildren();
+    this.rows = [];
+    this._cur = -2; this._curRow = -1;
+    if (!this.cells.length) return;
+    const W = Math.max(400, this.container.clientWidth - 4);
+    this.W = W;
+    const head = 16, gridH = this.lanes.length * this.laneH;
+    this.head = head; this.gridH = gridH;
+    const H = head + gridH + this.waveH + 6;
+    // group cells into bars, bars into rows
+    const bars = [];
+    this.cells.forEach((c, i) => {
+      if (!bars.length || c.bar !== this.cells[bars[bars.length - 1][0]].bar) bars.push([]);
+      bars[bars.length - 1].push(i);
+    });
+    const barW = (W - this.labelW) / this.barsPerRow;
+    this.cellX = new Float64Array(this.cells.length); this.cellW = new Float64Array(this.cells.length);
+    this.cellRow = new Int32Array(this.cells.length);
+    for (let b0 = 0; b0 < bars.length; b0 += this.barsPerRow) {
+      const r = this.rows.length;
+      const svg = el(null, 'svg', { width: W, height: H, viewBox: `0 0 ${W} ${H}`, class: 'dx-row', 'data-row': r });
+      const rowBars = bars.slice(b0, b0 + this.barsPerRow);
+      const idx = rowBars.flat();
+      // grid geometry
+      rowBars.forEach((cellsOfBar, j) => {
+        const w = barW / cellsOfBar.length;
+        cellsOfBar.forEach((ci, k) => { this.cellX[ci] = this.labelW + j * barW + k * w; this.cellW[ci] = w; this.cellRow[ci] = r; });
+      });
+      el(svg, 'rect', { x: this.labelW, y: head, width: rowBars.length * barW, height: gridH, class: 'dx-bg' });
+      const hl = el(svg, 'rect', { x: -100, y: head, width: 0, height: gridH + this.waveH + 4, class: 'dx-hl' });
+      let d = '', dBeat = '', dBar = '';
+      for (const ci of idx) {
+        const x = this.cellX[ci].toFixed(1), c = this.cells[ci];
+        if (c.beat === 0 && c.sub === 0) dBar += `M${x} ${head - 4}V${head + gridH}`;
+        else if (c.sub === 0) dBeat += `M${x} ${head}V${head + gridH}`;
+        else d += `M${x} ${head}V${head + gridH}`;
+      }
+      const xEnd = this.labelW + rowBars.length * barW;
+      dBar += `M${xEnd.toFixed(1)} ${head - 4}V${head + gridH}`;
+      for (let l = 0; l <= this.lanes.length; l++) d += `M${this.labelW} ${head + l * this.laneH}H${xEnd.toFixed(1)}`;
+      el(svg, 'path', { d, class: 'dx-grid' }); el(svg, 'path', { d: dBeat, class: 'dx-beat' }); el(svg, 'path', { d: dBar, class: 'dx-bar' });
+      this.lanes.forEach((lane, l) => el(svg, 'text', { x: 4, y: head + l * this.laneH + this.laneH * 0.72, class: 'dx-lane' }, lane));
+      rowBars.forEach((cellsOfBar, j) => el(svg, 'text', { x: this.labelW + j * barW + 3, y: 11, class: 'dx-barno' }, String(this.cells[cellsOfBar[0]].bar + 1)));
+      // waveform under the grid, on the same time->x mapping as the cells
+      const wave = el(svg, 'path', { class: 'dx-wave' });
+      const hitsG = el(svg, 'g', { class: 'dx-hits' });
+      const ph = el(svg, 'line', { x1: -10, x2: -10, y1: head - 4, y2: H - 2, class: 'dx-playhead' });
+      this.container.appendChild(svg);
+      this.rows.push({ svg, idx, hl, ph, wave, hitsG, x0: this.labelW, x1: xEnd });
+    }
+    this._drawWaves();
+    this._assign();
+    this._drawAllHits();
+    this.renderMs = performance.now() - t0;
+  }
+  _cellEnd(i) { return i + 1 < this.cells.length ? this.cells[i + 1].t : this.cells[i].t + (i > 0 ? this.cells[i].t - this.cells[i - 1].t : 0.125); }
+  // seconds at pixel x within a row (piecewise linear across that row's cells)
+  _tOf(row, x) {
+    const { idx } = row;
+    let lo = 0, hi = idx.length - 1;
+    while (lo < hi) { const m = (lo + hi + 1) >> 1; if (this.cellX[idx[m]] <= x) lo = m; else hi = m - 1; }
+    const i = idx[lo], f = clamp((x - this.cellX[i]) / this.cellW[i], 0, 1);
+    return this.cells[i].t + f * (this._cellEnd(i) - this.cells[i].t);
+  }
+  _drawWaves() {
+    if (!this.waveform || !this.rows) return;
+    const yMid = this.head + this.gridH + 3 + this.waveH / 2;
+    for (const row of this.rows) row.wave.setAttribute('d', this.waveform.pathD(Math.round(row.x0), Math.round(row.x1), x => this._tOf(row, x), yMid, this.waveH / 2 - 1));
+  }
+  _drawRowHits(r) {
+    const row = this.rows[r];
+    row.hitsG.replaceChildren();
+    for (const ci of row.idx) {
+      const m = this.cellMap.get(ci);
+      if (!m) continue;
+      for (const lane in m) {
+        const l = this.lanes.indexOf(lane);
+        if (l < 0) continue;
+        const h = m[lane], w = this.cellW[ci];
+        el(row.hitsG, 'rect', { x: (this.cellX[ci] + w * 0.15).toFixed(1), y: this.head + l * this.laneH + 3, width: (w * 0.7).toFixed(1),
+                                height: this.laneH - 6, rx: 2, class: `dx-hit dx-${lane}${h.src === 'user' ? ' dx-user' : ''}`,
+                                'fill-opacity': (0.35 + 0.65 * clamp((h.vel ?? 100) / 127, 0, 1)).toFixed(2), 'data-cell': ci, 'data-lane': lane });
+      }
+    }
+  }
+  _drawAllHits() { if (this.rows) for (let r = 0; r < this.rows.length; r++) this._drawRowHits(r); }
+
+  _click(e) {
+    const svg = e.target.closest('svg.dx-row');
+    if (!svg) return;
+    const r = Number(svg.dataset.row), row = this.rows[r];
+    const box = svg.getBoundingClientRect();
+    const x = e.clientX - box.left, y = e.clientY - box.top;
+    if (x < row.x0 || x >= row.x1) return;
+    const t = this._tOf(row, x);
+    if (y < this.head || y > this.head + this.gridH || e.shiftKey) { this.onSeek?.(t); return; }   // header / waveform: seek
+    // cell under the pointer
+    let ci = row.idx[0];
+    for (const i of row.idx) if (this.cellX[i] <= x) ci = i;
+    const lane = this.lanes[Math.floor((y - this.head) / this.laneH)];
+    this.toggle(ci, lane);
+  }
+  // add or remove the hit of `lane` in cell `ci`
+  toggle(ci, lane) {
+    const m = this.cellMap.get(ci);
+    let change;
+    if (m && m[lane]) {
+      const h = m[lane];
+      this.hits.splice(this.hits.indexOf(h), 1);
+      delete m[lane];
+      change = { op: 'remove', hit: h };
+    } else {
+      const h = { t: this.cells[ci].t, lane, vel: 100, src: 'user' };
+      this.hits.push(h);
+      if (!m) this.cellMap.set(ci, {});
+      this.cellMap.get(ci)[lane] = h;
+      change = { op: 'add', hit: h };
+    }
+    this._drawRowHits(this.cellRow[ci]);
+    this.onEdit?.(this.hits, change);
+    return change;
+  }
+  // called every frame with the clock position (seconds); returns the highlighted cell index
+  update(pos) {
+    if (!this.rows || !this.rows.length) return -1;
+    const T = this.cells;
+    let i = lowerBound(T, pos + 1e-9, c => c.t) - 1;
+    if (i >= 0 && pos >= this._cellEnd(i)) i = -1;      // past the end of the grid
+    if (i !== this._cur) {
+      const old = this._cur >= 0 ? this.rows[this.cellRow[this._cur]] : null;
+      if (old) { old.hl.setAttribute('x', -100); old.ph.setAttribute('x1', -10); old.ph.setAttribute('x2', -10); }
+      if (i >= 0) {
+        const row = this.rows[this.cellRow[i]];
+        row.hl.setAttribute('x', this.cellX[i]); row.hl.setAttribute('width', this.cellW[i]);
+        if (this.cellRow[i] !== this._curRow && this.follow) this._scrollTo(row.svg);
+        this._curRow = this.cellRow[i];
+      }
+      this._cur = i;
+      this.container.dataset.cell = i;
+    }
+    if (i >= 0) {   // smooth playhead inside the cell
+      const row = this.rows[this.cellRow[i]];
+      const f = clamp((pos - T[i].t) / (this._cellEnd(i) - T[i].t), 0, 1);
+      const x = (this.cellX[i] + f * this.cellW[i]).toFixed(1);
+      row.ph.setAttribute('x1', x); row.ph.setAttribute('x2', x);
+    }
+    return i;
+  }
+  _scrollTo(svg) {
+    const c = this.container, top = svg.offsetTop - c.offsetTop;
+    if (top < c.scrollTop || top + svg.clientHeight > c.scrollTop + c.clientHeight) c.scrollTop = Math.max(0, top - 8);
+  }
+}
+
+// ---------------------------------------------------------------- createPlayer
+const TRACKS = [
+  { id: 'drums', label: 'Drum stem', db: 0, muted: false },
+  { id: 'no_drums', label: 'Rest of song', db: -18, muted: false },
+  { id: 'mix', label: 'Original', db: 0, muted: true, lazy: true },
+  { id: 'synth', label: 'Transcription', db: -6, muted: false },
+];
+const fmt = s => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`;
+function h(tag, attrs = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const k in attrs) { if (k.startsWith('on')) e.addEventListener(k.slice(2), attrs[k]); else e.setAttribute(k, attrs[k]); }
+  e.append(...kids);
+  return e;
+}
+
+// root: element to build into. opts: {stems: {drums, no_drums, mix}, hits, cells, saveUrl, onSave, peaks, tracks}
+export async function createPlayer(root, opts) {
+  const engine = new AudioEngine(opts.engine || {});
+  const tracks = opts.tracks || TRACKS;
+  let hits = opts.hits.slice();
+  const status = h('span', { class: 'dx-status' });
+  const posLabel = h('span', { class: 'dx-pos' }, '0:00.0');
+  const playBtn = h('button', { class: 'dx-play', onclick: () => engine.toggle() }, 'Play');
+  const seekBar = h('input', { type: 'range', class: 'dx-seek', min: 0, max: 1, step: 0.01, value: 0 });
+  let dragging = false;
+  seekBar.addEventListener('input', () => { dragging = true; });
+  seekBar.addEventListener('change', () => { dragging = false; engine.seek(Number(seekBar.value)); });
+  const speed = h('select', { class: 'dx-speed', onchange: e => engine.setRate(Number(e.target.value)) },
+    ...[0.5, 0.75, 0.9, 1, 1.25].map(r => { const o = h('option', { value: r }, `${r}x`); if (r === 1) o.selected = true; return o; }));
+  const follow = h('input', { type: 'checkbox', class: 'dx-follow', checked: '' });
+  const mixer = h('div', { class: 'dx-mixer' });
+  const scoreBox = h('div', { class: 'dx-scorebox' });
+  root.append(h('div', { class: 'dx-transport' }, playBtn, posLabel, seekBar, h('label', {}, 'Speed ', speed),
+                h('label', {}, follow, ' Follow'), status), mixer, scoreBox);
+
+  // save: debounced POST of the full hit list (the server owns exports)
+  let saveTimer = null;
+  const save = () => {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(async () => {
+      try {
+        if (opts.onSave) await opts.onSave(hits);
+        else if (opts.saveUrl) {
+          const r = await fetch(opts.saveUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ hits }) });
+          if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        }
+        status.textContent = 'saved';
+      } catch (e) { status.textContent = `save failed: ${e.message}`; }
+    }, 400);
+  };
+  const score = new Score(scoreBox, {
+    onSeek: t => engine.seek(t),
+    onEdit: (hs) => { hits = hs; synth.setHits(hits); status.textContent = 'editing...'; save(); },
+  });
+  follow.addEventListener('change', () => { score.follow = follow.checked; });
+
+  for (const t of tracks) {
+    const vol = h('input', { type: 'range', min: -40, max: 6, step: 1, value: t.db, class: `dx-vol dx-vol-${t.id}` });
+    const mute = h('input', { type: 'checkbox', class: `dx-mute dx-mute-${t.id}` });
+    mute.checked = t.muted;
+    const val = h('span', { class: 'dx-db' }, `${t.db} dB`);
+    vol.addEventListener('input', () => { engine.setVolume(t.id, Number(vol.value)); val.textContent = `${vol.value} dB`; });
+    mute.addEventListener('change', () => {
+      engine.setMute(t.id, mute.checked);
+      if (!mute.checked && t.lazy && opts.stems[t.id]) engine.load([{ id: t.id, url: opts.stems[t.id] }]);  // fetch on first unmute
+    });
+    mixer.append(h('div', { class: 'dx-track' }, h('span', { class: 'dx-name' }, t.label), h('label', {}, mute, ' mute'), vol, val));
+  }
+
+  // load: eager stems first, lazy ones (original mix) only when unmuted
+  const synthDef = tracks.find(t => t.id === 'synth');
+  for (const t of tracks) if (t.id !== 'synth') engine.addBus(t.id, t.db, t.muted);
+  const synth = new Synth(engine, { db: synthDef?.db ?? -6, muted: synthDef?.muted ?? false });
+  const eager = tracks.filter(t => t.id !== 'synth' && opts.stems[t.id] && !(t.lazy && t.muted));
+  status.textContent = 'loading audio...';
+  const t0 = performance.now();
+  await engine.load(eager.map(t => ({ id: t.id, url: opts.stems[t.id] })),
+                    (id, got, total) => { status.textContent = `loading ${id} ${(got / 1e6).toFixed(1)}${total ? '/' + (total / 1e6).toFixed(1) : ''} MB`; });
+  const loadMs = performance.now() - t0;
+  status.textContent = '';
+  seekBar.max = engine.duration;
+  synth.setHits(hits);
+  score.setGrid(opts.cells);
+  score.setHits(hits);
+  const drums = engine.tracks.get('drums');
+  const waveform = opts.peaks ? Waveform.fromJSON(opts.peaks) : (drums?.buffer ? Waveform.fromAudioBuffer(drums.buffer) : null);
+  if (waveform) score.setWaveform(waveform);
+
+  engine.on(type => { if (type === 'play' || type === 'pause' || type === 'ended') playBtn.textContent = engine.playing ? 'Pause' : 'Play'; });
+  let raf = 0;
+  const frame = () => {
+    engine.checkEnded();
+    const pos = engine.audiblePosition();
+    score.update(pos);
+    posLabel.textContent = `${fmt(pos)} / ${fmt(engine.duration)}`;
+    if (!dragging) seekBar.value = pos;
+    raf = requestAnimationFrame(frame);
+  };
+  raf = requestAnimationFrame(frame);
+  const onKey = e => { if (e.code === 'Space' && !/INPUT|SELECT|TEXTAREA|BUTTON/.test(document.activeElement?.tagName)) { e.preventDefault(); engine.toggle(); } };
+  document.addEventListener('keydown', onKey);
+
+  return {
+    engine, synth, score, waveform, loadMs,
+    get hits() { return hits; },
+    setGrid(cells) { score.setGrid(cells); score.setHits(hits); },          // settings change: audio untouched
+    setHits(hs) { hits = hs.slice(); score.setHits(hits); synth.setHits(hits); },
+    destroy() { cancelAnimationFrame(raf); document.removeEventListener('keydown', onKey); synth.destroy(); engine.pause(); engine.ctx.close(); root.replaceChildren(); },
+  };
+}
