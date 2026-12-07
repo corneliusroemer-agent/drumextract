@@ -278,8 +278,8 @@ function scoreHint() {
   const legend = node('ul', null, { className: 'legend' });
   legend.setAttribute('aria-label', 'Lanes');
   for (const [k, n] of [['cy', 'Cymbal'], ['hh', 'Hi-hat'], ['tt', 'Toms'], ['sd', 'Snare'], ['bd', 'Kick']]) legend.append(node('li', n, { className: `lane-key lane-key-${k}` }));
-  const tip = node('p', isTouch ? 'Tap the bar numbers to jump there. Long-press them and drag to loop bars. Turn on Edit hits to change the transcription.'
-    : 'Click a cell to add or remove a hit. Drag across the bar numbers to loop bars; drag the loop\'s edges to change it.', { className: 'tips' });
+  const tip = node('p', isTouch ? 'Tap a bar number to loop from that bar; tap the loop to stop. Turn on Edit hits to change the transcription.'
+    : 'Click a bar number to loop from that bar (Shift-click another to loop everything between); click the loop to stop. Click a cell to add or remove a hit.', { className: 'tips' });
   p.append(legend, tip);
   return p;
 }
@@ -304,6 +304,10 @@ async function openSong(spec) {
   $('player').replaceChildren();
   player = await createPlayer($('player'), {
     stems: spec.stems, hits: saved || spec.auto, cells: g.cells, beforeScore: scoreHint(),
+    moreItems: [   // the rare things, also reachable from the sticky bar
+      { label: 'Fix grid…', onClick: () => { setGridPanel(true); $('gridctl').scrollIntoView({ block: 'start', behavior: 'smooth' }); $('s-res').focus({ preventScroll: true }); } },
+      { label: 'Export…', onClick: () => { $('exportmenu').open = true; $('exportmenu').scrollIntoView({ block: 'center', behavior: 'smooth' }); $('exportmenu').querySelector('[data-exp]').focus({ preventScroll: true }); } },
+    ],
     onSave: hits => { $('reset-hits').hidden = false; return idb.set(spec.key, hits.map(({ t, lane, vel }) => ({ t, lane, vel }))); },
   });
   window.player = player;

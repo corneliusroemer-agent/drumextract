@@ -160,11 +160,11 @@ with sync_playwright() as pw:
     # --- toggle: default Keep pitch, remembered across reloads
     pressed = lambda: pg.evaluate("[...document.querySelectorAll('.dx-pitchmode button')].filter(b => b.getAttribute('aria-checked') === 'true').map(b => b.dataset.mode)")
     check("Keep pitch is the default", pressed() == ["keep"] and pg.evaluate("player.engine.pitchMode") == "keep", str(pressed()))
-    pg.click(".dx-pitchmode [data-mode=tape]")
+    pg.click(".dx-speedbtn"); pg.click(".dx-pitchmode [data-mode=tape]"); pg.keyboard.press("Escape")
     check("Tape switches the engine", pg.evaluate("player.engine.pitchMode") == "tape" and pressed() == ["tape"])
     pg.reload(); pg.wait_for_function("document.body.dataset.ready === '1'", timeout=60000)
     check("the choice is remembered", pg.evaluate("player.engine.pitchMode") == "tape" and pressed() == ["tape"], str(pressed()))
-    pg.click(".dx-pitchmode [data-mode=keep]")
+    pg.click(".dx-speedbtn"); pg.click(".dx-pitchmode [data-mode=keep]"); pg.keyboard.press("Escape")
     check("Keep pitch switches back", pg.evaluate("player.engine.pitchMode") == "keep")
     pg.evaluate(SETUP_TAP, "no_drums")
     SR = pg.evaluate("player.engine.ctx.sampleRate")
