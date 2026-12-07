@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <meta charset="utf-8">
-<title>DrumExtract – pull the drums out of any song, in your browser</title>
+<title>DrumExtract – learn the drum part of any song</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="description" content="Isolate the drums of a song, see every kick, snare, hi-hat, tom and cymbal on a bar grid, and flip between the real drums and the transcription to hear if it's right. Runs entirely in your browser; nothing is uploaded.">
 <meta name="theme-color" content="#f4f5f7">
@@ -25,102 +25,129 @@
 <link rel="stylesheet" href="app.css">
 <link rel="stylesheet" href="site.css">
 <header class="top">
-  <a class="brand" href="#" aria-label="DrumExtract home">
-    <svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><circle cx="6" cy="22" r="3.5" fill="#c2410c"/><circle cx="11" cy="13" r="3.5" fill="#2563eb"/><circle cx="16" cy="22" r="3.5" fill="#7c3aed"/><circle cx="21" cy="13" r="3.5" fill="#0d9488"/><circle cx="26" cy="22" r="3.5" fill="#ca8a04"/></svg>
+  <a class="brand" href="./">
+    <svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><g fill="#0d9488"><rect x="3" y="5" width="5" height="5" rx="1.2"/><rect x="10" y="5" width="5" height="5" rx="1.2"/><rect x="17" y="5" width="5" height="5" rx="1.2"/><rect x="24" y="5" width="5" height="5" rx="1.2"/></g><g fill="#2563eb"><rect x="10" y="13.5" width="5" height="5" rx="1.2"/><rect x="24" y="13.5" width="5" height="5" rx="1.2"/></g><g fill="#c2410c"><rect x="3" y="22" width="5" height="5" rx="1.2"/><rect x="17" y="22" width="5" height="5" rx="1.2"/></g></svg>
     <span class="name">DrumExtract</span>
   </a>
-  <span class="sub">Drum transcription in your browser</span>
-  <nav class="topnav"><a href="https://github.com/corneliusroemer-agent/drumextract" class="gh"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg><span>GitHub</span></a></nav>
+  <nav class="topnav" aria-label="Links"><a href="https://github.com/corneliusroemer-agent/drumextract" class="gh" aria-label="DrumExtract on GitHub"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg><span aria-hidden="true">GitHub</span></a></nav>
 </header>
 <main>
   <section id="home">
     <div class="hero">
       <div class="hero-copy">
-        <p class="eyebrow"><span class="dot"></span>Runs in your browser · nothing is uploaded</p>
-        <h1>Pull the drums out of any song.</h1>
-        <p class="lede">DrumExtract isolates the drums, writes every kick, snare, hi-hat, tom and cymbal onto a bar grid, and plays it all back in sync. Flip between the <b>real drums</b> and the <b>transcription</b> to hear whether it's right, fix what isn't, and export MIDI, tab or MusicXML.</p>
-        <div class="ctas">
-          <button id="cta-demo" type="button" class="btn primary lg"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6 3.8v12.4a.8.8 0 0 0 1.2.7l10-6.2a.8.8 0 0 0 0-1.4l-10-6.2A.8.8 0 0 0 6 3.8z"/></svg>Play a demo</button>
-          <button id="cta-own" type="button" class="btn lg">Use your own song</button>
-        </div>
+        <h1 id="home-title" tabindex="-1">Learn the drum part of any song.</h1>
+        <p class="lede">Drop in a song and get the drums on their own, written out as kick, snare, hi-hat, toms and cymbals on a bar grid. Loop a bar, slow it down, check each hit against the recording, fix what's wrong, and export MIDI, tab or MusicXML.</p>
+        <p class="hero-links"><a href="#songs">Pick a demo song</a> <span aria-hidden="true">·</span> <a href="#own">Transcribe your own</a></p>
       </div>
-      <figure class="hero-art" aria-hidden="true">
-        <div class="hero-ab"><span class="on">Real drums</span><span>Transcription</span></div>
-        <img src="img/score.png" alt="" width="900" height="420">
-      </figure>
+      <section class="hero-player" id="hero" aria-labelledby="hp-title">
+        <div class="hp-head">
+          <h2 id="hp-title" class="hp-title"></h2>
+          <p class="hp-meta muted num" id="hp-meta"></p>
+        </div>
+        <div class="hp-grid" id="hp-grid"></div>
+        <div class="hp-controls">
+          <button type="button" id="hp-play" class="hp-play" aria-label="Play these two bars"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6 3.8v12.4a.8.8 0 0 0 1.2.7l10-6.2a.8.8 0 0 0 0-1.4l-10-6.2A.8.8 0 0 0 6 3.8z"/></svg></button>
+          <div class="dx-seg hp-seg" role="radiogroup" aria-label="What you hear">
+            <button type="button" role="radio" aria-checked="true" data-side="A">Real drums</button>
+            <button type="button" role="radio" aria-checked="false" data-side="B" tabindex="-1">Transcription</button>
+            <button type="button" role="radio" aria-checked="false" data-side="none" tabindex="-1">No drums</button>
+          </div>
+          <a id="hp-open" class="hp-open" href="#songs">Open the whole song</a>
+        </div>
+      </section>
     </div>
 
-    <section class="block">
-      <div class="blockhead"><h2>Try a demo</h2><p class="muted">Precomputed, so they play straight away, on any device.</p></div>
-      <div id="demos" class="demos"></div>
+    <section class="block" id="songs" aria-labelledby="songs-title">
+      <h2 id="songs-title">Pick a song</h2>
+      <p class="blocksub">Each row shows two bars of the transcription. Preview plays them; the title opens the song.</p>
+      <ul id="demos" class="songlist"></ul>
+      <div id="mine-block" hidden>
+        <h3 class="minehead">Your songs on this device</h3>
+        <ul id="mine" class="songlist mine"></ul>
+      </div>
     </section>
 
-    <section class="block" id="own">
-      <div class="blockhead"><h2>Use your own song</h2><p class="muted" id="own-sub">Everything runs on this device: separation, transcription and beat tracking.</p></div>
-      <div class="card owncard">
-        <label id="drop" class="drop" tabindex="0">
-          <input id="file" type="file" accept="audio/*,.mp3,.wav,.flac,.ogg,.opus,.m4a,.aac" hidden>
-          <span class="drop-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 15V4m0 0L7.5 8.5M12 4l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 14v3.5A2.5 2.5 0 0 0 6.5 20h11a2.5 2.5 0 0 0 2.5-2.5V14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span>
-          <span class="drop-title">Drop an audio file here</span>
-          <span class="drop-or">or <span class="btn sm">Choose a file</span></span>
-          <span class="drop-note">MP3, WAV, FLAC, OGG or M4A · stays on this device, nothing is uploaded</span>
-        </label>
-        <p id="phone-note" class="phone-note" hidden>Demos work on phones. Transcribing your own song needs a desktop browser.</p>
-        <div id="picked" hidden>
-          <div class="pk-row"><div><b id="pk-name"></b><div id="pk-info" class="muted"></div></div>
-          <button id="go" type="button" class="btn primary">Transcribe this song</button></div>
-          <p id="pk-warn" class="warn" hidden></p>
-        </div>
-        <div id="prog" hidden>
-          <div class="prog-head"><b id="pr-step">Starting…</b> <span id="pr-pct" class="num">0%</span><span id="pr-backend" class="badge"></span><span id="pr-elapsed" class="muted num"></span></div>
-          <div class="prog-bar"><div id="pr-bar"></div></div>
-          <ol id="stages" class="stages"></ol>
-          <div class="prog-err"><p id="pr-err" class="warn" hidden></p><button id="pr-retry" type="button" hidden>Retry on CPU</button></div>
-        </div>
-        <div class="ownfoot">
-          <span class="chip" id="mchip"><span class="chip-dot"></span><span id="models">Checking for the model…</span> <button id="mbtn" type="button" class="linkbtn" hidden></button></span>
-          <details id="local-info" class="localinfo">
-            <summary><span id="dev">Checking this browser…</span></summary>
-            <div class="li-panel">
-              <label>Run on <select id="backend"><option value="auto">Automatic</option><option value="webgpu">GPU (WebGPU)</option><option value="wasm">CPU (WASM)</option></select></label>
-              <pre id="li-body"></pre>
-            </div>
-          </details>
-        </div>
+    <section class="block" id="own" aria-labelledby="own-title">
+      <h2 id="own-title">Transcribe your own song</h2>
+      <p class="blocksub">Separation, transcription and beat tracking run in this tab. Your audio never leaves this device.</p>
+      <div id="drop" class="drop">
+        <span class="drop-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 15V4m0 0L7.5 8.5M12 4l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 14v3.5A2.5 2.5 0 0 0 6.5 20h11a2.5 2.5 0 0 0 2.5-2.5V14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span>
+        <p class="drop-title">Drop an audio file here, or</p>
+        <button type="button" id="choose" class="primary">Choose a file</button>
+        <input id="file" type="file" accept="audio/*,.mp3,.wav,.flac,.ogg,.opus,.m4a,.aac" class="sr-only" tabindex="-1" aria-hidden="true">
+        <p class="drop-note">MP3, WAV, FLAC, OGG or M4A</p>
+      </div>
+      <form id="urlform" class="urlform">
+        <label for="url">Or paste a link to an MP3 file</label>
+        <div class="urlrow"><input id="url" type="url" inputmode="url" placeholder="https://…/song.mp3" aria-describedby="url-help" autocomplete="off"><button type="submit" id="url-go">Load</button></div>
+        <p class="urlhelp" id="url-help">A direct link to the audio file: MP3, or WAV, FLAC, M4A.</p>
+        <p id="url-msg" class="warn" role="status"></p>
+      </form>
+      <p id="phone-note" class="phone-note" hidden>On a phone your own song is slow and needs a lot of memory; a desktop browser works best. The demos above play anywhere.</p>
+      <div id="picked" hidden>
+        <div class="pk-row"><div><b id="pk-name"></b><div id="pk-info" class="muted"></div></div>
+        <button id="go" type="button" class="primary">Transcribe this song</button></div>
+        <p id="pk-warn" class="warn" hidden></p>
+      </div>
+      <div id="prog" hidden tabindex="-1">
+        <div class="prog-head"><span id="pr-step" role="status"></span> <span id="pr-pct" class="num">0%</span> <span id="pr-backend" class="muted"></span><span id="pr-elapsed" class="muted num"></span><button type="button" id="pr-cancel">Cancel</button></div>
+        <progress id="pr-bar" max="1" value="0" aria-label="Processing"></progress>
+        <ol id="stages" class="stages"></ol>
+        <div class="prog-err"><p id="pr-err" class="warn" hidden></p><button id="pr-retry" type="button" hidden>Retry on CPU</button></div>
+      </div>
+      <div class="ownfoot">
+        <p class="mstat" id="mchip" data-state="busy"><span class="mstat-dot" aria-hidden="true"></span><span id="models">Checking for the model…</span> <button id="mbtn" type="button" class="linkbtn" hidden></button></p>
+        <details id="local-info" class="localinfo">
+          <summary>Processing settings</summary>
+          <div class="li-panel">
+            <label>Run on <select id="backend"><option value="auto">Automatic</option><option value="webgpu">GPU (WebGPU)</option><option value="wasm">CPU (WASM)</option></select></label>
+            <p id="dev" class="muted"></p>
+            <dl id="li-body"></dl>
+          </div>
+        </details>
       </div>
     </section>
   </section>
   <section id="job" hidden>
     <div class="jobhead">
-      <a href="#" class="back"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3L5 8l5 5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>All songs</a>
+      <nav class="jobnav" aria-label="Songs">
+        <a href="#songs" class="back"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3L5 8l5 5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>All songs</a>
+        <details id="songmenu" class="menu songmenu">
+          <summary>Switch song</summary>
+          <div class="menu-pop menu-left">
+            <ul id="songmenu-list"></ul>
+            <button type="button" id="shortcuts-item" class="menu-item">Keyboard shortcuts <kbd>?</kbd></button>
+          </div>
+        </details>
+      </nav>
       <div class="jobtitle">
         <div class="jobname">
-          <h2 id="job-title"></h2>
-          <p class="jobmeta"><span id="job-info"></span> <span id="job-badge" class="badge" hidden></span></p>
+          <h1 id="job-title" tabindex="-1"></h1>
+          <p class="jobmeta"><span id="job-info"></span> <span id="job-badge" class="muted" hidden></span></p>
         </div>
         <div class="jobtools">
-          <button id="reset-hits" type="button" class="ghost" hidden title="Discard your edits and restore the automatic transcription">Undo my edits</button>
+          <button id="reset-hits" type="button" hidden>Discard all edits</button>
           <button id="fixgrid-btn" type="button" aria-expanded="false" aria-controls="gridctl"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 5h12M2 11h12M5 2v12M11 2v12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>Fix grid</button>
           <details id="exportmenu" class="menu">
             <summary class="btn primary"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v8m0 0L5 7m3 3l3-3M3 12.5h10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>Export</summary>
-            <div class="menu-pop" role="menu">
-              <button type="button" data-exp="mid" role="menuitem"><b>MIDI</b><small>hits at their played times</small></button>
-              <button type="button" data-exp="qmid" role="menuitem"><b>Quantized MIDI</b><small>snapped to the grid</small></button>
-              <button type="button" data-exp="xml" role="menuitem"><b>MusicXML</b><small>for notation software</small></button>
-              <button type="button" data-exp="tab" role="menuitem"><b>Drum tab</b><small>plain text</small></button>
+            <div class="menu-pop">
+              <button type="button" data-exp="mid"><b>MIDI</b><small>hits at their played times</small></button>
+              <button type="button" data-exp="qmid"><b>Quantized MIDI</b><small>snapped to the grid</small></button>
+              <button type="button" data-exp="xml"><b>MusicXML</b><small>for notation software</small></button>
+              <button type="button" data-exp="tab"><b>Drum tab</b><small>plain text</small></button>
             </div>
           </details>
         </div>
       </div>
     </div>
     <div id="gridctl" class="gridpanel" hidden>
-      <div class="gridhead"><b>Fix grid</b> <span class="muted">If the bar lines don't match the music, adjust them here. The audio keeps playing.</span></div>
+      <p class="gridhead muted">If the bar lines don't match the music, adjust them here. The audio keeps playing.</p>
       <div id="settings" class="settings">
         <label><span>Grid</span> <select id="s-res"><option value="8">1/8</option><option value="12">1/8 triplets</option><option value="16" selected>1/16</option><option value="24">1/16 triplets</option><option value="32">1/32</option></select></label>
-        <label title="Use when the beat tracker locked onto half or double the tempo"><span>Tempo</span> <select id="s-tf"><option value="0.5">Half</option><option value="1" selected>As detected</option><option value="2">Double</option></select></label>
+        <label><span>Tempo</span> <select id="s-tf" aria-describedby="s-tf-help"><option value="0.5">Half</option><option value="1" selected>As detected</option><option value="2">Double</option></select><small id="s-tf-help">if the beat runs at half or double speed</small></label>
         <label><span>Beats per bar</span> <select id="s-meter"><option value="0" selected>Auto</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option></select></label>
-        <div class="field" title="Move bar 1 by whole beats"><span>Move bar 1</span> <span class="stepper"><button type="button" id="s-ph-" class="stepbtn" aria-label="Bar 1 one beat earlier">−</button><output id="s-ph">0</output><button type="button" id="s-ph+" class="stepbtn" aria-label="Bar 1 one beat later">+</button></span></div>
-        <label title="Shift the whole grid in time"><span>Offset</span> <span class="unit"><input id="s-nudge" type="number" min="-500" max="500" step="5" value="0"> ms</span></label>
+        <div class="field" role="group" aria-labelledby="s-ph-lbl"><span id="s-ph-lbl">Move bar 1</span> <span class="stepper"><button type="button" id="s-ph-" class="stepbtn" aria-label="Bar 1 one beat earlier">−</button><output id="s-ph" aria-live="polite">0</output><button type="button" id="s-ph+" class="stepbtn" aria-label="Bar 1 one beat later">+</button></span><small>by whole beats</small></div>
+        <div class="field" role="group" aria-labelledby="s-nudge-lbl"><span id="s-nudge-lbl">Offset</span> <span class="stepper"><button type="button" id="s-nudge-" class="stepbtn" aria-label="Offset 10 ms earlier">−</button><input id="s-nudge" type="number" min="-500" max="500" step="5" value="0" aria-label="Offset in milliseconds"><span class="unitlbl">ms</span><button type="button" id="s-nudge+" class="stepbtn" aria-label="Offset 10 ms later">+</button></span><small>slides the music under the bar lines</small></div>
         <span id="grid-summary" class="muted num"></span>
       </div>
     </div>
@@ -132,9 +159,15 @@
   </section>
 </main>
 <footer class="foot">
-  <p class="credits">Idea, proof of concept and first working version: Anna Parker · Built by Cornelius Roemer with Claude Code (Opus 5.5, maybe 5.6)</p>
-  <p>Runs entirely in your browser; your audio is never uploaded. <a href="https://github.com/corneliusroemer-agent/drumextract">Source on GitHub</a></p>
-  <p>Built on <a href="https://github.com/facebookresearch/demucs">Demucs</a>, <a href="https://github.com/MZehren/ADTOF">ADTOF</a> (weights <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/">CC BY-NC-SA 4.0</a>, so this site is non-commercial), <a href="https://github.com/CPJKU/beat_this">beat_this</a> and <a href="https://onnxruntime.ai/">ONNX Runtime Web</a> · <a href="demos/LICENSES.md">Music credits</a> · <a href="THIRD_PARTY.md">Third-party licences</a></p>
+  <div>
+    <p class="credits">Idea, proof of concept and first working version: Anna Parker · Built by Cornelius Roemer with Claude Code (Opus 5.5, maybe 5.6)</p>
+    <p>Built on <a href="https://github.com/facebookresearch/demucs">Demucs</a>, <a href="https://github.com/MZehren/ADTOF">ADTOF</a> (weights <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/">CC BY-NC-SA 4.0</a>, so this site is non-commercial), <a href="https://github.com/CPJKU/beat_this">beat_this</a> and <a href="https://onnxruntime.ai/">ONNX Runtime Web</a>.</p>
+  </div>
+  <ul class="footlinks">
+    <li><a href="https://github.com/corneliusroemer-agent/drumextract">Source on GitHub</a></li>
+    <li><a href="demos/LICENSES.md">Music credits</a></li>
+    <li><a href="THIRD_PARTY.md">Third-party licences</a></li>
+  </ul>
 </footer>
 <script type="module" src="site.js"></script>
 </html>
