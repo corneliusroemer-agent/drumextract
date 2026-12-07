@@ -1,5 +1,6 @@
 """Loop playback on the static site: sample-accurate, gapless wraps on every track, speed changes while looping,
-bar-range selection by mouse drag, long-press on touch, L / Esc; presets, edge handles across rows, [ / ], drag auto-scroll.
+bar-range selection by mouse drag, long-press on touch, L / Esc; presets, edge handles across rows, [ / ], drag auto-scroll,
+a click on the shaded band to stop looping the bars.
 Usage: .venv/bin/python tests/e2e_loop.py [base_url]   (default http://127.0.0.1:8766/)"""
 import sys, time
 from playwright.sync_api import sync_playwright
@@ -47,7 +48,7 @@ with sync_playwright() as pw:
     lp = pg.evaluate("player.loop"); a, bb = lp["a"], lp["b"]
     cells = pg.evaluate("[player.score.cells.find(c => c.bar === 10).t, player.score.cells.find(c => c.bar === 11).t]")
     check("selecting bars sets the loop to their time range", abs(a - cells[0]) < 1e-9 and abs(bb - cells[1]) < 1e-9, f"{lp} vs {cells}")
-    check("selecting bars turns looping on", pg.get_attribute(".dx-loop", "aria-pressed") == "true", pg.text_content(".dx-loop"))
+    check("selecting bars turns looping on", pg.evaluate("player.loop !== null") and pg.get_attribute(".dx-loopoff", "aria-checked") == "false", pg.text_content(".dx-loop"))
     pg.evaluate("window.__src.length = 0; player.synth.log = []")
     pg.click(".dx-play")
     pos = []
@@ -103,15 +104,16 @@ with sync_playwright() as pw:
     check("4x while looping: synth hits land on the stems' clock", len(slog) >= 4 and max(off) < 1e-6, f"{len(slog)} hits, max off {max(off) if off else None}")
     pg.evaluate("player.setSpeed(1)")
 
-    # --- whole song: wraps from the end to 0; Esc clears the range, L toggles looping
+    # --- Esc stops looping the bars (like the label's x: loop off, as before the range); L loops the whole song
     pg.click("#job-title"); pg.keyboard.press("Escape"); time.sleep(0.1)
-    check("Esc clears the bar range (loop stays on, whole song)", pg.evaluate("player.score.loopBars") is None
-          and pg.evaluate("player.loop && player.loop.a === 0 && Math.abs(player.loop.b - player.engine.duration) < 1e-9"), str(pg.evaluate("player.loop")))
+    check("Esc stops looping the bars (loop back off)", pg.evaluate("player.score.loopBars") is None and pg.evaluate("player.loop") is None, str(pg.evaluate("player.loop")))
+    pg.keyboard.press("l"); time.sleep(0.1)
+    check("L loops the whole song", pg.evaluate("player.loop && player.loop.a === 0 && Math.abs(player.loop.b - player.engine.duration) < 1e-9"), str(pg.evaluate("player.loop")))
     pg.evaluate("player.engine.seek(player.engine.duration - 1)"); time.sleep(1.6)
     p = pg.evaluate("player.engine.position")
     check("whole-song loop wraps from the end to the start", pg.evaluate("player.engine.playing") and 0 < p < 1.0, f"{p:.2f}")
     pg.keyboard.press("l"); time.sleep(0.1)
-    check("L turns looping off", pg.evaluate("player.loop") is None and pg.get_attribute(".dx-loop", "aria-pressed") == "false")
+    check("L turns looping off", pg.evaluate("player.loop") is None and pg.get_attribute(".dx-loopoff", "aria-checked") == "true")
     pg.keyboard.press("l"); time.sleep(0.1)
     check("L turns it back on", pg.evaluate("player.loop") is not None)
     pg.click(".dx-play")
@@ -125,11 +127,14 @@ with sync_playwright() as pw:
     check("dragging across bar numbers selects the bars", pg.evaluate("player.score.loopBars") == [5, 7], str(pg.evaluate("player.score.loopBars")))
     check("the range is shaded in the score", pg.evaluate("document.querySelectorAll('.dx-loophead').length") >= 1)
     check("loop follows the selection", abs(pg.evaluate("player.loop.a") - pg.evaluate("player.score.cells.find(c => c.bar === 5).t")) < 1e-9)
-    pg.keyboard.down("Shift"); xs, ys = pt(9); pg.mouse.click(xs, ys); pg.keyboard.up("Shift"); time.sleep(0.1)
-    check("shift-click extends the range", pg.evaluate("player.score.loopBars") == [5, 9], str(pg.evaluate("player.score.loopBars")))
-    lx = pg.evaluate("(() => { const r = player.score.rows[0].svg.getBoundingClientRect(); return [r.left + 10, r.top + 6]; })()")
-    pg.mouse.click(*lx); time.sleep(0.1)
-    check("click on the empty bar-number area clears the range", pg.evaluate("player.score.loopBars") is None)
+    check("the band explains itself on hover", pg.evaluate("document.querySelector('.dx-loophead title').textContent").startswith("Click to stop looping"))
+    xb, yb = pt(6); pg.mouse.click(xb, yb); time.sleep(0.1)
+    check("a click on the band stops looping the bars (back to the whole song: Loop was on)", pg.evaluate("player.score.loopBars") is None
+          and pg.evaluate("player.loop && player.loop.a === 0"), str(pg.evaluate("player.loop")))
+    pg.mouse.move(x0, y0); pg.mouse.down(); pg.mouse.move(x1, y1, steps=6); pg.mouse.up(); time.sleep(0.2)
+    xb, yb = pt(6); pg.mouse.move(xb, yb); pg.mouse.down(); pg.mouse.move(xb + 6, yb, steps=3); pg.mouse.up(); time.sleep(0.1)
+    check("a press on the band that moves more than 4 px is a drag, not a click", pg.evaluate("player.score.loopBars") is not None, str(pg.evaluate("player.score.loopBars")))
+    pg.evaluate("player.score.clearLoop()")
     in_bar = lambda bar: pg.evaluate(f"(() => {{ const p = player.engine.position, C = player.score.cells; return p >= C.find(c => c.bar === {bar}).t && p < C.find(c => c.bar === {bar + 1}).t; }})()")
     xa, ya = pt(3); pg.mouse.click(xa, ya); time.sleep(0.1)
     check("a plain click on a bar number still seeks", in_bar(3), f"{pg.evaluate('player.engine.position'):.2f}")
@@ -140,9 +145,9 @@ with sync_playwright() as pw:
     pg.evaluate("player.engine.seek(player.score.cells.find(c => c.bar === 6).t + 0.01)"); time.sleep(0.1)
     pg.click(".dx-preset[data-bars='4']"); time.sleep(0.2)
     check("preset 4: four bars from the playhead's bar", bars() == [6, 9] and loop_matches(), str(bars()))
-    check("preset 4: looping and playing", pg.get_attribute(".dx-loop", "aria-pressed") == "true" and pg.evaluate("player.engine.playing"))
-    check("preset 4: its button shows as active", pg.get_attribute(".dx-preset[data-bars='4']", "aria-pressed") == "true")
-    lbl = lambda: pg.evaluate("document.querySelector('.dx-looplabel').hidden ? null : document.querySelector('.dx-lllong').textContent")
+    check("preset 4: looping", pg.evaluate("player.loop !== null"))
+    check("preset 4: its radio is checked", pg.get_attribute(".dx-preset[data-bars='4']", "aria-checked") == "true")
+    lbl = lambda: pg.evaluate("document.querySelector('.dx-looplabel').classList.contains('off') ? null : document.querySelector('.dx-lllong').textContent")
     b1 = pg.evaluate("player.score.bar1")
     check("the transport labels the range", lbl() == f"Looping bars {6 - b1 + 1}–{9 - b1 + 1}", str(lbl()))
     pg.click(".dx-preset[data-bars='2']"); time.sleep(0.2)
@@ -152,7 +157,8 @@ with sync_playwright() as pw:
     pg.click(".dx-preset[data-bars='1']"); time.sleep(0.2)
     check("preset 1", bars() == [6, 6] and loop_matches(), str(bars()))
 
-    # --- [ and ] (and the arrow keys) move the range by its own length
+    # --- [ and ] (and the arrow keys) move the range by its own length (paused: at once; playing: see the queue test)
+    pg.evaluate("player.engine.pause()")
     pg.click(".dx-preset[data-bars='4']"); time.sleep(0.2)
     pg.keyboard.press("]"); time.sleep(0.15)
     check("] moves the range to the next phrase", bars() == [10, 13] and loop_matches(), str(bars()))
@@ -165,7 +171,8 @@ with sync_playwright() as pw:
     check("← moves it back too", bars() == [6, 9], str(bars()))
     pg.click(".dx-llnext"); time.sleep(0.15)
     check("the label's › button moves it forward", bars() == [10, 13], str(bars()))
-    pg.evaluate("player.engine.pause()")
+    pg.fill(".dx-lla", str(5 - b1 + 1)); pg.fill(".dx-llb", str(8 - b1 + 1)); pg.press(".dx-llb", "Enter"); time.sleep(0.15)
+    check("typing bar numbers into the label sets the range", bars() == [5, 8], str(bars()))
 
     # --- handles: drag the end edge across a row boundary, then out to a 12-bar range; drag the start edge up a row
     pg.evaluate("player.setLoopBars([5, 6])"); time.sleep(0.1)
@@ -210,7 +217,7 @@ with sync_playwright() as pw:
     pg.wait_for_function("document.body.dataset.ready === '1'", timeout=60000)
     pg.evaluate("player.score.container.scrollIntoView({block: 'start'}); player.score.container.scrollTop = 0"); time.sleep(0.3)
     # bars 1 and 2 both on screen (one bar per row here; a drag into the bottom edge zone would scroll on)
-    pg.evaluate("(() => { const s = player.score, row = s.rows.find(r => r.bars.some(b => b.bar === 1)); s.container.scrollTop += row.svg.getBoundingClientRect().top - s.container.getBoundingClientRect().top - 10; })()"); time.sleep(0.3)
+    pg.evaluate("(() => { const s = player.score, row = s.rows.find(r => r.bars.some(b => b.bar === 1)); window.scrollBy(0, row.svg.getBoundingClientRect().top - 10); })()"); time.sleep(0.3)
     x0, y0 = pt(1); x1, y1 = pt(2)
     cdp = ctx.new_cdp_session(pg)
     touch = lambda typ, x, y: cdp.send("Input.dispatchTouchEvent", {"type": typ, "touchPoints": [] if typ == "touchEnd" else [{"x": x, "y": y}]})
@@ -224,18 +231,19 @@ with sync_playwright() as pw:
     check("touch: a short tap on a bar number seeks, no selection", pg.evaluate("player.score.loopBars") is None and in_bar(1), f"{pg.evaluate('player.engine.position'):.2f}")
     check("touch: the first loop shows the edge tip", pg.evaluate("document.querySelector('.dx-loophint').textContent") == "Tip: drag the edges to change the loop")
     # one bar per row here: a long-press drag held at the bottom edge scrolls the score and keeps selecting
-    pg.evaluate("player.score.container.scrollTop = 0"); time.sleep(0.3)
-    box = pg.evaluate("(() => { const r = player.score.container.getBoundingClientRect(); return [r.top, r.bottom]; })()")
+    pg.evaluate("(() => { const s = player.score, row = s.rows.find(r => r.bars.some(b => b.bar === 1)); window.scrollBy(0, row.svg.getBoundingClientRect().top - 10); })()"); time.sleep(0.3)
+    y_before = pg.evaluate("scrollY")
+    box = pg.evaluate("(() => { const r = player.score.container.getBoundingClientRect(); return [r.top, Math.min(r.bottom, innerHeight)]; })()")
     x0, y0 = pt(1); yb = min(box[1], pg.evaluate("document.querySelector('.dx-transport').getBoundingClientRect().top")) - 10
     touch("touchStart", x0, y0); time.sleep(0.7)
     for k in range(1, 11): touch("touchMove", x0, y0 + (yb - y0) * k / 10); time.sleep(0.03)
     for k in range(20): touch("touchMove", x0 + (k % 2), yb); time.sleep(0.05)
     touch("touchEnd", x0, yb); time.sleep(0.2)
     lb = pg.evaluate("player.score.loopBars")
-    check("touch: dragging to the bottom edge scrolls on and selects past the visible bars", lb and lb[0] == 1 and lb[1] >= 6 and pg.evaluate("player.score.container.scrollTop") > 200, f"{lb}, scrollTop {pg.evaluate('player.score.container.scrollTop')}")
+    check("touch: dragging to the bottom edge scrolls on and selects past the visible bars", lb and lb[0] == 1 and lb[1] >= 6 and pg.evaluate("scrollY") > y_before + 200, f"{lb}, scroll {y_before} -> {pg.evaluate('scrollY')}")
     # handles: 32 px touch targets that drag at once (no long-press)
-    pg.evaluate("player.setLoopBars([3, 3]); player.score.container.scrollTop = 0"); time.sleep(0.1)
-    pg.evaluate("(() => { const s = player.score, row = s.rows.find(r => r.bars.some(b => b.bar === 3)); s.container.scrollTop += row.svg.getBoundingClientRect().top - s.container.getBoundingClientRect().top - 20; })()"); time.sleep(0.3)
+    pg.evaluate("player.setLoopBars([3, 3])"); time.sleep(0.1)
+    pg.evaluate("(() => { const s = player.score, row = s.rows.find(r => r.bars.some(b => b.bar === 3)); window.scrollBy(0, row.svg.getBoundingClientRect().top - 20); })()"); time.sleep(0.3)
     hb = pg.evaluate("(() => { const r = document.querySelector('.dx-handle-b .dx-handle-hit').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2, r.width, r.height]; })()")
     check("touch: handles are at least 32 px", hb[2] >= 32 and hb[3] >= 32, str(hb[2:]))
     xe, ye = pg.evaluate("(() => { const s = player.score; for (const row of s.rows) for (const b of row.bars) if (b.bar === 4) { const r = row.svg.getBoundingClientRect(); return [r.left + b.x1 - 4, r.top + s.head / 2]; } })()")
@@ -257,7 +265,7 @@ with sync_playwright() as pw:
     lb2 = pg.evaluate("player.score.loopBars")
     check("touch: › moves the range by its length", lb2 == [lb[0] + 4, lb[1] + 4], f"{lb} -> {lb2}")
     pg.tap(".dx-llclear"); time.sleep(0.2)
-    check("touch: × stops looping the bars", pg.evaluate("player.score.loopBars") is None and pg.evaluate("player.loop") is None and pg.is_hidden(".dx-looplabel"))
+    check("touch: × stops looping the bars", pg.evaluate("player.score.loopBars") is None and pg.evaluate("player.loop") is None and pg.evaluate("document.querySelector('.dx-looplabel').classList.contains('off')"))
     check("touch: no page errors", not errors, "; ".join(errors))
     b.close()
 print("OK" if ok else "FAILED")
