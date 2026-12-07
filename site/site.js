@@ -43,12 +43,23 @@ async function home() {
   $('demos').replaceChildren(...demos.map((d, i) => {
     const a = document.createElement('a');
     a.className = 'demo'; a.href = `#demo/${d.slug}`; a.dataset.slug = d.slug;
-    a.innerHTML = `<b></b><small></small><small>${fmtDur(d.duration)} · ${d.bpm.toFixed(0)} BPM · ${d.hits} hits${edited[i] ? ' · <span class="edited">edited</span>' : ''}</small>`;
+    a.innerHTML = `<span class="demo-play" aria-hidden="true">${PLAY_SVG}</span><span class="demo-body"><b></b>
+      <span class="demo-meta num">${fmtDur(d.duration)} · ${d.bpm.toFixed(0)} BPM${edited[i] ? ' · <span class="edited">edited</span>' : ''}</span>
+      <span class="demo-credit"></span></span>`;
     a.querySelector('b').textContent = d.name;
-    a.querySelector('small').textContent = `${d.artist} · ${d.license}`;
+    a.querySelector('.demo-credit').textContent = `${d.artist} · ${d.license}`;
+    a.addEventListener('click', () => { autoplay = true; });
     return a;
   }));
 }
+const PLAY_SVG = '<svg viewBox="0 0 20 20"><path d="M6 3.8v12.4a.8.8 0 0 0 1.2.7l10-6.2a.8.8 0 0 0 0-1.4l-10-6.2A.8.8 0 0 0 6 3.8z"/></svg>';
+// a demo opened by a click starts playing as soon as it is loaded (the click is the user gesture audio needs)
+let autoplay = false;
+$('cta-demo').addEventListener('click', async () => {
+  if (!demos.length) demos = await getJSON('demos/index.json');
+  autoplay = true; location.hash = `#demo/${demos[0].slug}`;
+});
+$('cta-own').addEventListener('click', () => { $('own').scrollIntoView({ behavior: 'smooth', block: 'start' }); setTimeout(() => $('drop').focus({ preventScroll: true }), 400); });
 
 // ---- song view (demo or own song) ----
 // spec: {key, title, info, stems: {drums, no_drums, mix} (URLs or AudioBuffers), auto, grids, attribution?}
@@ -72,6 +83,7 @@ async function openSong(spec) {
   });
   window.player = player;
   document.body.dataset.ready = '1';
+  if (autoplay) { autoplay = false; player.engine.play(); }
 }
 
 async function openDemo(slug) {
@@ -163,14 +175,13 @@ async function initOwn() {
     cfg.modelBase = abs(cfg.modelBase || 'models/');
     cfg.fileBases = Object.fromEntries(Object.entries(cfg.fileBases || {}).map(([k, v]) => [k, abs(v)]));
     manifest = await mc.loadManifest('models/manifest.json', { modelBase: cfg.modelBase, fileBases: cfg.fileBases || {} });
-  } catch (e) { $('models').textContent = `Models unavailable: ${e.message}`; pf.state = 'error'; }
+  } catch (e) { $('models').textContent = 'Model unavailable'; $('mchip').title = e.message; $('mchip').dataset.state = 'error'; pf.state = 'error'; }
   dev = await deviceInfo();
   const iso = isolation({ maxThreads: Math.min(navigator.hardwareConcurrency || 4, 8) });
   dev.threads = iso.threads;
-  const parts = [dev.webgpu ? 'WebGPU available' : 'no WebGPU (CPU only)',
-    iso.isolated ? `WASM ${iso.threads} threads` : `WASM single-threaded (${iso.reason})`];
-  if (phoneLike()) parts.push('this looks like a phone: the demo songs work, processing your own song is meant for a desktop browser');
-  $('dev').textContent = parts.join(' · ');
+  $('dev').textContent = `This browser: ${dev.webgpu ? 'GPU (WebGPU)' : 'CPU only'} · ${iso.isolated ? `${iso.threads} threads` : 'single-threaded'}`;
+  $('dev').title = iso.isolated ? '' : `WASM single-threaded: ${iso.reason}`;
+  $('phone-note').hidden = !phoneLike();
   await showModelStatus();
   schedulePrefetch();
 }
@@ -228,14 +239,17 @@ function renderInfo() {
 
 function renderModelStatus() {
   const size = mc.formatBytes(pf.total), btn = $('mbtn');
-  const set = (text, label) => { $('models').textContent = text; btn.hidden = !label; if (label) btn.textContent = label; };
-  if (pf.state === 'ready') set(`Model ready (${size}, cached in this browser).`);
-  else if (pf.state === 'downloading') set(`Model: downloading ${Math.floor(100 * pf.done / pf.total)}% of ${size} in the background.`, 'cancel');
-  else if (pf.state === 'cancelled') set(`Model download cancelled: it will download when you start (${size}, once).`, 'download now');
-  else if (pf.state === 'error') set(`Model download failed (${pf.reason}): it will retry when you start (${size}).`, 'retry');
-  else if (pf.state === 'lazy') set(`Model: will download when you start (${size}, once; then cached).${pf.reason ? ` Not downloaded in advance: ${pf.reason}.` : ''}`, 'download now');
-  else set('Model: checking cache…');
-  if (pf.quotaLow) $('models').textContent += ' Warning: the browser reports too little free storage to cache it.';
+  const set = (state, text, label, title = '') => {
+    $('models').textContent = text; $('mchip').dataset.state = state; $('mchip').title = title;
+    btn.hidden = !label; if (label) btn.textContent = label;
+  };
+  if (pf.state === 'ready') set('ready', 'Model ready', '', `${size}, cached in this browser`);
+  else if (pf.state === 'downloading') set('busy', `Downloading model · ${Math.floor(100 * pf.done / pf.total)}% of ${size}`, 'Cancel');
+  else if (pf.state === 'cancelled') set('idle', `Model downloads on first use (${size})`, 'Download now', 'Download cancelled');
+  else if (pf.state === 'error') set('error', `Model download failed · retries on start`, 'Retry', pf.reason);
+  else if (pf.state === 'lazy') set('idle', `Model downloads on first use (${size})`, 'Download now', pf.reason ? `Not downloaded in advance: ${pf.reason}` : '');
+  else set('busy', 'Checking for the model…');
+  if (pf.quotaLow) { $('models').textContent += ' · low storage'; $('mchip').title = 'The browser reports too little free storage to cache the model.'; }
   renderInfo();
 }
 
