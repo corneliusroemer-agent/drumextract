@@ -83,6 +83,24 @@ with sync_playwright() as pw:
     check("0.75x while looping: wraps one loop length / 0.75 apart, at 0.75x", len(W) >= 2 and all(abs(g - (bb - a) / 0.75) < 1e-6 for g in gaps)
           and all(abs(r["rate"] - 0.75) < 1e-6 for r in log if abs(r["offset"] - a) < 1e-9), f"{gaps}")
     check("0.75x while looping: stems stay aligned", len({tuple(round(x, 9) for x in w[i]) for i in ids}) == 1)
+    # --- 4x (top of the range) while looping: wraps, stem alignment and synth hits on the same clock
+    pg.evaluate("window.__src.length = 0; player.synth.log = []; player.setSpeed(4)")
+    time.sleep(0.3)
+    pos = []
+    for _ in range(30): pos.append(pg.evaluate("player.engine.position")); time.sleep(0.1)
+    check("4x while looping: position stays inside the loop", all(a - 1e-6 <= p <= bb + 1e-6 for p in pos), f"[{min(pos):.3f}, {max(pos):.3f}]")
+    log = pg.evaluate(STEMS)
+    w = wraps(log, a); W = w.get(ids[0], [])
+    gaps = [y - x for x, y in zip(W, W[1:])]
+    check("4x while looping: wraps one loop length / 4 apart, at 4x", len(W) >= 3 and all(abs(g - (bb - a) / 4) < 1e-6 for g in gaps)
+          and all(abs(r["rate"] - 4) < 1e-6 for r in log if abs(r["offset"] - a) < 1e-9), f"{len(W)} wraps, {gaps[:3]}")
+    check("4x while looping: stems stay aligned", len({tuple(round(x, 9) for x in w[i]) for i in ids}) == 1)
+    slog = [e for e in pg.evaluate("player.synth.log") if W and e["when"] >= W[0] - 1e-9]
+    def expected(e):
+        start = max(x for x in W if x <= e["when"] + 1e-9)
+        return start + (e["t"] - a) / 4
+    off = [abs(e["when"] - expected(e)) for e in slog]
+    check("4x while looping: synth hits land on the stems' clock", len(slog) >= 4 and max(off) < 1e-6, f"{len(slog)} hits, max off {max(off) if off else None}")
     pg.evaluate("player.setSpeed(1)")
 
     # --- whole song: wraps from the end to 0; Esc clears the range, L toggles looping

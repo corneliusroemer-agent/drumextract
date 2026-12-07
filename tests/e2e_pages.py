@@ -43,7 +43,7 @@ with sync_playwright() as pw:
     pg.screenshot(path=str(shots / "pages-02-player.png"))
     pg.keyboard.press("t")
     # speed slider: logarithmic, snaps near 0.75, label double-click resets to 1x
-    pg.evaluate("(() => { const s = document.querySelector('.dx-speed'); s.value = Math.log(0.76 / 0.25) / Math.log(5); s.dispatchEvent(new Event('input')); })()")
+    pg.evaluate("(() => { const s = document.querySelector('.dx-speed'); s.value = Math.log(0.76 / 0.25) / Math.log(16); s.dispatchEvent(new Event('input')); })()")
     time.sleep(0.2)
     check("speed slider snaps to 0.75x", pg.evaluate("player.engine.rate") == 0.75 and pg.text_content(".dx-speedval") == "0.75×", str(pg.evaluate("[player.engine.rate, document.querySelector('.dx-speedval').textContent]")))
     a = pg.evaluate("player.engine.audiblePosition()"); time.sleep(2); c = pg.evaluate("player.engine.audiblePosition()")
@@ -51,7 +51,7 @@ with sync_playwright() as pw:
     pg.dblclick(".dx-speedval"); time.sleep(0.2)
     check("double-click on the speed label resets to 1x", pg.evaluate("player.engine.rate") == 1 and pg.text_content(".dx-speedval") == "1×", str(pg.evaluate("player.engine.rate")))
     u1 = pg.evaluate("+document.querySelector('.dx-speed').value")
-    check("1x sits at ~86% of the slider travel", 0.85 < u1 < 0.87, f"{u1:.3f}")
+    check("1x sits in the middle of the slider travel", 0.49 < u1 < 0.51, f"{u1:.3f}")
     before =pg.evaluate("player.engine.audiblePosition()")
     pg.click("#fixgrid-btn")   # grid controls live in the collapsed Fix grid panel
     pg.select_option("#s-res", "32"); time.sleep(1)

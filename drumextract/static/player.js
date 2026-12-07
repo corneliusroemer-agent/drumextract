@@ -789,7 +789,7 @@ const ICON_PAUSE = '<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="4.5" y=
 // filled part of a range track (CSS reads --p)
 const paint = r => r.style.setProperty('--p', `${100 * (r.value - r.min) / ((r.max - r.min) || 1)}%`);
 const fmt = s => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`;
-const SPEED_MIN = 0.25, SPEED_MAX = 1.25, SPEED_SNAPS = [0.25, 1 / 3, 0.5, 2 / 3, 0.75, 1], SPEED_SNAP_U = 0.015;
+const SPEED_MIN = 0.25, SPEED_MAX = 4, SPEED_SNAPS = [0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4], SPEED_SNAP_U = 0.012;
 function h(tag, attrs = {}, ...kids) {
   const e = document.createElement(tag);
   for (const k in attrs) { if (k.startsWith('on')) e.addEventListener(k.slice(2), attrs[k]); else e.setAttribute(k, attrs[k]); }
@@ -837,7 +837,7 @@ export async function createPlayer(root, opts) {
   let dragging = false;
   seekBar.addEventListener('input', () => { dragging = true; });
   seekBar.addEventListener('change', () => { dragging = false; engine.seek(Number(seekBar.value)); });
-  // Speed: logarithmic slider, 0.25x..1.25x (1x at ~86% of the travel), snapping to the common practice speeds.
+  // Speed: logarithmic slider, 0.25x..4x (1x in the middle of the travel), snapping to the common practice speeds.
   // Changes are applied once per frame while dragging; every track restarts in sync (AudioEngine.setRate).
   const speedU = r => Math.log(r / SPEED_MIN) / Math.log(SPEED_MAX / SPEED_MIN);
   const speedR = u => SPEED_MIN * Math.pow(SPEED_MAX / SPEED_MIN, u);
