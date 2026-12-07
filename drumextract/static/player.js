@@ -18,6 +18,8 @@ export const LANE_SHORT = { CY: 'Cym', HH: 'Hat', TT: 'Tom', SD: 'Snr', BD: 'Kic
 export const dbToGain = db => (db <= -60 ? 0 : Math.pow(10, db / 20));
 const START_DELAY = 0.03;
 const MASTER_DB_DEFAULT = -6, MASTER_DB_KEY = 'drumextract-master-db';  // s; lets every source of a (re)start be scheduled for the same render quantum
+// Time-stretcher for speeds other than 1x in 'keep' pitch mode (Signalsmith Stretch, MIT; patched, see THIRD_PARTY.md)
+const STRETCH_URL = new URL('./vendor/signalsmith-stretch/SignalsmithStretch.mjs', import.meta.url).href;
 
 function lowerBound(arr, x, key = v => v) {
   let lo = 0, hi = arr.length;
@@ -66,6 +68,13 @@ export class AudioEngine {
     this.loopLookahead = 0.25; this.hiddenLoopLookahead = 1.5;   // s; wraps are scheduled this far ahead
     this._loopTimer = null;
     this._listeners = new Set();
+    // Pitch at speeds other than 1x. 'keep': each buffer track plays through its own time-stretcher node, driven
+    // by the same anchors as the sources (the node maps context time to buffer position itself and compensates its
+    // own latency); 'tape': AudioBufferSourceNode playbackRate, pitch follows speed. At 1x both play the sources.
+    this.pitchMode = 'keep';
+    this.stretchError = null;    // set when the stretcher cannot load; 'keep' then plays like 'tape'
+    this.stretchBlockMs = { drums: 60 };   // per track id; shorter blocks keep drum hits tighter (default 120 ms)
+    this.stretchOffset = 0.001;  // s; the stretched output lags the schedule by this much (measured), so it is scheduled early
   }
 
   on(fn) { this._listeners.add(fn); return () => this._listeners.delete(fn); }
@@ -106,7 +115,7 @@ export class AudioEngine {
   // --- tracks
   addBus(id, db = 0, muted = false) {
     if (this.tracks.has(id)) return this.tracks.get(id);
-    const t = { id, gain: new GainNode(this.ctx, { gain: 0 }), buffer: null, srcs: [], db, muted, loading: null };
+    const t = { id, gain: new GainNode(this.ctx, { gain: 0 }), buffer: null, srcs: [], st: null, db, muted, loading: null };
     t.gain.connect(this.master);
     this.tracks.set(id, t);
     this._applyGain(t, true);
@@ -123,6 +132,8 @@ export class AudioEngine {
         else t.buffer = await this.ctx.decodeAudioData(await fetchWithProgress(s.url, onProgress && ((got, total) => onProgress(s.id, got, total))));
         this.duration = Math.max(this.duration, t.buffer.duration);
         if (this.playing) this._joinTrack(t);
+        if (this._wantStretch(this.rate) || [...this.tracks.values()].some(u => u.st)) this._ensureStretch();
+        else if (this.pitchMode === 'keep') this._stretchModule();   // fetch and compile ahead of the first speed change
         this._emit('loaded', s.id);
       })();
       return t.loading;
@@ -158,6 +169,14 @@ export class AudioEngine {
       s.stopAt = when;
       try { s.stop(s.startAt >= when ? 0 : when); } catch (e) { /* already stopped */ }
     }
+    if (t.st?.node) t.st.node.schedule({ active: false, output: when, outputTime: when });
+  }
+  // play t from anchor a: through its stretcher (scheduled on the node's own clock map), or as a source
+  _startTrack(t, a) {
+    if (t.st?.node && this._wantStretch(a.rate)) {
+      const out = a.ctx - this.stretchOffset;
+      t.st.node.schedule({ active: !!t.buffer && a.pos < t.buffer.duration, input: a.pos, rate: a.rate, output: out, outputTime: out });
+    } else this._startSrc(t, a.ctx, a.pos, a.rate);
   }
   // restart every source at anchor.ctx from anchor.pos at anchor.rate; anchors at or after it are superseded
   _restartAt(anchor) {
@@ -166,14 +185,63 @@ export class AudioEngine {
     while (A.length > 1 && A[1].ctx <= now) A.shift();   // pieces entirely in the past
     A.push(anchor);
     this._anchors = A;
-    for (const t of this.tracks.values()) { this._stopTrack(t, anchor.ctx); this._startSrc(t, anchor.ctx, anchor.pos, anchor.rate); }
+    for (const t of this.tracks.values()) { this._stopTrack(t, anchor.ctx); this._startTrack(t, anchor); }
     this._emit('reanchor', { when: anchor.ctx });
   }
-  // a track decoded while playing: start it in sync now, and at every restart already scheduled
+  // a track decoded (or its stretcher ready) while playing: start it in sync now, and at every restart already scheduled
   _joinTrack(t) {
     const when = this.ctx.currentTime + START_DELAY;
-    this._startSrc(t, when, this.positionAt(when), this._anchorAt(when).rate);
-    for (const a of this._anchors) if (a.ctx > when) { this._stopTrack(t, a.ctx); this._startSrc(t, a.ctx, a.pos, a.rate); }
+    this._stopTrack(t, when);
+    this._startTrack(t, { ctx: when, pos: this.positionAt(when), rate: this._anchorAt(when).rate });
+    for (const a of this._anchors) if (a.ctx > when) { this._stopTrack(t, a.ctx); this._startTrack(t, a); }
+  }
+
+  // --- pitch mode and time-stretching
+  _wantStretch(rate) { return this.pitchMode === 'keep' && rate !== 1 && !this.stretchError; }
+  setPitchMode(mode) {
+    mode = mode === 'tape' ? 'tape' : 'keep';
+    if (mode === this.pitchMode) return;
+    this.pitchMode = mode;
+    if (this._wantStretch(this.rate)) this._ensureStretch();
+    if (this.playing && this.rate !== 1) {   // seamless switch at the clock's position
+      const when = this.ctx.currentTime + START_DELAY;
+      this._restartAt({ ctx: when, pos: this.positionAt(when), rate: this.rate });
+      this._tickLoop();
+    }
+    this._emit('pitchmode', mode);
+  }
+  _stretchModule() {
+    this._stretchImport ??= import(STRETCH_URL).then(m => m.default).catch(e => this._stretchFailed(e));
+    return this._stretchImport;
+  }
+  _stretchFailed(e) {
+    if (this.stretchError) return null;
+    this.stretchError = String(e?.message || e);
+    console.warn('time-stretcher unavailable, speed changes pitch:', this.stretchError);
+    this._emit('stretcherror', this.stretchError);
+    return null;
+  }
+  // one stretcher node per loaded buffer track, created on first need (each holds a copy of its track's samples);
+  // a track keeps playing as a source until its node is ready, then switches over in sync
+  _ensureStretch() {
+    for (const t of this.tracks.values()) {
+      if (!t.buffer || t.st) continue;
+      t.st = { node: null };
+      this._makeStretch(t).catch(e => { t.st = null; this._stretchFailed(e); });
+    }
+  }
+  async _makeStretch(t) {
+    const create = await this._stretchModule();
+    if (!create) { t.st = null; return; }
+    const b = t.buffer, node = await create(this.ctx, { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [Math.min(2, b.numberOfChannels)] });
+    const ms = this.stretchBlockMs[t.id];
+    if (ms) await node.configure({ blockMs: ms, intervalMs: ms / 4 });
+    const chans = [];
+    for (let c = 0; c < Math.min(2, b.numberOfChannels); c++) chans.push(b.getChannelData(c).slice());
+    await node.addBuffers(chans, chans.map(x => x.buffer));   // transferred, not copied again
+    node.connect(t.gain);
+    t.st.node = node;
+    if (this.playing && this._anchors.some(x => this._wantStretch(x.rate))) this._joinTrack(t);
   }
 
   // --- transport
@@ -213,9 +281,10 @@ export class AudioEngine {
   }
   // Rate change = restart every source at the exact position the clock reaches at `when`, at the new
   // rate. Sample-accurate (AudioParam automation of playbackRate would only be quantum-accurate).
-  // Note: AudioBufferSourceNode changes pitch with rate (tape-style).
+  // In 'keep' pitch mode the buffer tracks play through time-stretchers instead (see _startTrack).
   setRate(rate) {
     if (rate === this.rate) return;
+    if (this._wantStretch(rate)) this._ensureStretch();
     if (this.playing) {
       const when = this.ctx.currentTime + START_DELAY;
       const pos = this.positionAt(when);
@@ -339,7 +408,7 @@ export class Synth {
     this.hits = [];
     this._until = 0;         // context time up to which hits are scheduled
     this._voices = [];       // {start, end, nodes}
-    this.log = null;         // set to [] to record {t, lane, when} (tests)
+    this.log = null;         // set to [] to record {t, lane, when} of the hits played (tests)
     engine.on((type, d) => {
       if (type === 'play' || type === 'seek' || type === 'pause') this._reset();
       else if (type === 'reanchor') this._rewind(d.when);   // rate change, loop wrap: the clock changes at d.when
@@ -354,6 +423,7 @@ export class Synth {
     for (const v of this._voices) {
       if (v.start < from) { keep.push(v); continue; }
       for (const n of v.nodes) { try { n.stop(); } catch (e) { /* ok */ } }
+      if (v.log && this.log) { const i = this.log.indexOf(v.log); if (i >= 0) this.log.splice(i, 1); }   // never played
     }
     this._voices = keep;
   }
@@ -368,18 +438,24 @@ export class Synth {
     const ahead = (typeof document !== 'undefined' && document.hidden) ? this.hiddenLookahead : this.lookahead;
     const c0 = Math.max(this._until, now - 0.01), c1 = now + ahead;   // older than 10 ms (timer stalled): dropped, not flammed
     if (c1 <= c0) return;
+    let until = c1;
     for (const { ctx0, ctx1, anchor: a } of e.segments(c0, c1)) {
-      const p0 = a.pos + (ctx0 - a.ctx) * a.rate, p1 = a.pos + (ctx1 - a.ctx) * a.rate;
+      let p0 = a.pos + (ctx0 - a.ctx) * a.rate, p1 = a.pos + (ctx1 - a.ctx) * a.rate;
+      // inside a loop nothing plays past its end: when the window reaches beyond it before the engine has scheduled
+      // the wrap (its timer ran late), stop there; the wrap's 'reanchor' schedules the rest on the new piece
+      const L = e.loop;
+      if (L && a.pos < L.b && p1 > L.b) { p1 = L.b; if (ctx1 >= c1) until = Math.max(c0, a.ctx + (L.b - a.pos) / a.rate); }
       for (let i = lowerBound(this.hits, p0, h => h.t); i < this.hits.length && this.hits[i].t < p1; i++) {
         const h = this.hits[i], voice = VOICES[h.lane];
         if (!voice) continue;
         const when = a.ctx + (h.t - a.pos) / a.rate;
         const nodes = voice(this.ctx, this.out, Math.max(when, now), clamp((h.vel ?? 100) / 127, 0.05, 1));
-        this._voices.push({ start: when, end: when + 1.2, nodes });
-        if (this.log) this.log.push({ t: h.t, lane: h.lane, when });
+        const v = { start: when, end: when + 1.2, nodes };
+        this._voices.push(v);
+        if (this.log) { v.log = { t: h.t, lane: h.lane, when }; this.log.push(v.log); }
       }
     }
-    this._until = c1;
+    this._until = until;
   }
 }
 
@@ -962,6 +1038,7 @@ const paint = r => r.style.setProperty('--p', `${100 * (r.value - r.min) / ((r.m
 const fmt = s => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`;
 const LOOP_PRESETS = [1, 2, 4, 8], LOOP_HINT_KEY = 'drumextract.loopHintSeen';
 const SPEED_MIN = 0.25, SPEED_MAX = 4, SPEED_SNAPS = [0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4], SPEED_SNAP_U = 0.012;
+const PITCH_MODE_KEY = 'drumextract.pitchMode';
 const VOL_STEP = 3;   // dB per - / + press
 // Keyboard shortcuts: one list for the handler's documentation, the ? overlay and the tooltips.
 export const SHORTCUTS = [
@@ -1035,6 +1112,7 @@ export async function createPlayer(root, opts) {
   const closePops = e => {
     if (!volBox.contains(e.target) && volBox.classList.contains('open')) openVolPop(false);
     if (!loopBox.contains(e.target)) openLoopPop(false);
+    if (!speedBox.contains(e.target)) openSpeedPop(false);
   };
   document.addEventListener('pointerdown', closePops);
   volIcon();
@@ -1063,6 +1141,7 @@ export async function createPlayer(root, opts) {
     speed.value = speedU(wantRate); paint(speed);
     speedVal.textContent = `${+wantRate.toFixed(2)}×`;
     speed.setAttribute('aria-valuetext', speedVal.textContent);
+    speedBtn.textContent = speedVal.textContent; speedBtn.setAttribute('aria-label', `Speed ${speedVal.textContent}`);
     speedReset.classList.toggle('off', Math.abs(wantRate - 1) < 1e-6); speedReset.disabled = Math.abs(wantRate - 1) < 1e-6;
     if (!rateRaf) rateRaf = requestAnimationFrame(() => { rateRaf = 0; engine.setRate(wantRate); });
   };
@@ -1072,6 +1151,24 @@ export async function createPlayer(root, opts) {
     const u = Number(speed.value), snap = SPEED_SNAPS.find(r => Math.abs(speedU(r) - u) < SPEED_SNAP_U);
     setSpeed(snap ?? speedR(u));
   });
+  // pitch at speeds other than 1x: kept (time-stretched) or following the speed like tape; remembered. A radio group.
+  const pitchBtns = [['keep', 'Keep pitch', 'Other speeds keep the original pitch'], ['tape', 'Tape', 'Pitch follows the speed, like a tape machine']]
+    .map(([m, text, title]) => h('button', { type: 'button', role: 'radio', 'data-mode': m, 'aria-checked': 'false', tabindex: '-1', title }, text));
+  const pitchSeg = h('span', { class: 'dx-pitchmode', role: 'radiogroup', 'aria-label': 'Pitch at other speeds' }, ...pitchBtns);
+  const setPitchMode = (m, save = true) => {
+    engine.setPitchMode(m);
+    for (const b of pitchBtns) { const on = b.dataset.mode === engine.pitchMode; b.setAttribute('aria-checked', String(on)); b.tabIndex = on ? 0 : -1; }
+    if (save) try { localStorage.setItem(PITCH_MODE_KEY, engine.pitchMode); } catch (e) { /* private mode */ }
+  };
+  pitchBtns.forEach(b => b.addEventListener('click', () => setPitchMode(b.dataset.mode)));
+  pitchSeg.addEventListener('keydown', e => {
+    if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key) || byPointer(pitchSeg)) return;
+    e.preventDefault();
+    const b = pitchBtns.find(x => x.getAttribute('aria-checked') !== 'true');
+    setPitchMode(b.dataset.mode); b.focus();
+  });
+  setPitchMode((() => { try { return localStorage.getItem(PITCH_MODE_KEY); } catch (e) { return null; } })() || 'keep', false);
+  engine.on((type, err) => { if (type === 'stretcherror') pitchBtns[0].title = `Unavailable in this browser (${err}): speed changes pitch`; });
   const follow = h('button', { type: 'button', class: 'dx-follow', 'aria-pressed': 'true', title: 'Scroll the score along with the music' }, 'Follow');
   const loopBtn = h('button', { type: 'button', class: 'dx-loop', 'aria-expanded': 'false', 'aria-haspopup': 'true', title: 'Loop: the whole song, or 1, 2, 4 or 8 bars' }, 'Loop: off');
   // loop: one segmented control, Off | 1 | 2 | 4 | 8 bars | Song. Inline on a wide screen; on a phone in a popover opened by Loop.
@@ -1097,6 +1194,14 @@ export async function createPlayer(root, opts) {
   const loopHint = h('span', { class: 'dx-loophint', role: 'status', hidden: '' });
   const loopBox = h('span', { class: 'dx-loopbox' }, loopBtn, presets, loopHint);
   const scoreBox = h('div', { class: 'dx-scorebox' });
+  // speed: inline on a wide screen; on a phone the button shows the speed and opens slider, 1x and pitch mode in a popover
+  const speedBtn = h('button', { type: 'button', class: 'dx-speedbtn', 'aria-expanded': 'false', 'aria-haspopup': 'true', 'aria-label': 'Speed 1×', title: 'Speed and pitch' }, '1×');
+  const speedPop = h('span', { class: 'dx-speedpop', id: `dx-speed-${Math.random().toString(36).slice(2, 8)}` },
+    h('label', { class: 'dx-speedlbl' }, 'Speed', kc('S', 'F'), speed), speedVal, speedReset, pitchSeg);
+  speedBtn.setAttribute('aria-controls', speedPop.id);
+  const speedBox = h('span', { class: 'dx-speedbox' }, speedBtn, speedPop);
+  const openSpeedPop = open => { speedBox.classList.toggle('open', open); speedBtn.setAttribute('aria-expanded', String(open)); };
+  speedBtn.addEventListener('click', e => { e.stopPropagation(); openSpeedPop(!speedBox.classList.contains('open')); if (speedBox.classList.contains('open')) speed.focus(); });
   // what you hear: one of three (a radio group; arrow keys move inside it)
   const segA = h('button', { type: 'button', class: 'dx-seg-a', role: 'radio', 'aria-checked': 'true', 'data-side': 'A', title: 'The drums from the recording (T swaps)' }, 'Real drums');
   const segB = h('button', { type: 'button', class: 'dx-seg-b', role: 'radio', 'aria-checked': 'false', 'data-side': 'B', title: 'The transcription, played by a drum synth (T swaps)' }, 'Transcription');
@@ -1108,7 +1213,7 @@ export async function createPlayer(root, opts) {
   const transport = h('div', { class: 'dx-transport' },
     h('div', { class: 'dx-main' }, playBtn, h('span', { class: 'dx-segbox' }, seg, kc('T')), posLabel, seekBar, volBox),
     h('div', { class: 'dx-opts' },
-      h('span', { class: 'dx-speedbox' }, h('label', { class: 'dx-speedlbl' }, 'Speed', kc('S', 'F'), speed), speedVal, speedReset),
+      speedBox,
       loopBox, follow, mixBtn, keysBtn, loopLabel, status));
   const abBox = h('div', { class: 'dx-abbox' });
   const mixer = h('div', { class: 'dx-mixer' });
@@ -1492,6 +1597,7 @@ export async function createPlayer(root, opts) {
       case '0': case 'Home': if (onRange) return; engine.seek(loopOn && loopRange ? loopRange.a : 0); break;
       case 'Escape':   // the topmost thing first: a popover, a waiting loop move, the range
         if (loopBox.classList.contains('open')) { openLoopPop(false); loopBtn.focus(); }
+        else if (speedBox.classList.contains('open')) { openSpeedPop(false); speedBtn.focus(); }
         else if (volBox.classList.contains('open')) { openVolPop(false); volBtn.focus(); }
         else if (queued) setQueued(null);
         else if (score.loopBars) clearRange();
@@ -1504,7 +1610,7 @@ export async function createPlayer(root, opts) {
   document.addEventListener('keydown', onKey);
 
   return {
-    engine, synth, score, waveform, loadMs, get masterDb() { return engine.volumeDb; }, setXfade, flipAB, setSide, setCompare, setSpeed, get speed() { return wantRate; }, get xfade() { return xfPos; }, xfGain: xf, get drumsDb() { return drumsDb; },
+    engine, synth, score, waveform, loadMs, get masterDb() { return engine.volumeDb; }, setXfade, flipAB, setSide, setCompare, setSpeed, get speed() { return wantRate; }, setPitchMode, get xfade() { return xfPos; }, xfGain: xf, get drumsDb() { return drumsDb; },
     get side() { return hearing.dataset.side; }, get muted() { return volMuted; }, get queued() { return queued; }, setClick, click, showShortcuts,
     get hits() { return hits; }, undo: () => score.undo(),
     setGrid(cells) { score.setGrid(cells); score.setHits(hits); click.setHits(clickHits()); if (loopRange) { loopRange = score.loopRange(); applyLoop(); } },   // settings change: audio untouched

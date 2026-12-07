@@ -103,9 +103,10 @@ pre { white-space: pre-wrap; background: #fff4f4; padding: 8px; }
 .dx-status:empty { display: none; }
 .dx-opts { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 14px; }
 .dx-transport label { white-space: nowrap; display: inline-flex; align-items: center; gap: 8px; font-size: var(--fs-sm); color: var(--ink-2); }
-.dx-speedbox { display: inline-flex; align-items: center; gap: 8px; height: var(--ctl-h); white-space: nowrap; }
+.dx-speedbox, .dx-speedpop { display: inline-flex; align-items: center; gap: 8px; height: var(--ctl-h); white-space: nowrap; }
+.dx-speedbtn { display: none; }
 .dx-speedlbl, .dx-poptitle { display: inline-flex; align-items: center; font-size: var(--fs-xs); font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
-.dx-speed { width: 120px; }
+.dx-speed { width: 96px; }
 .dx-speedlbl { gap: 8px; }
 .dx-speedval { display: inline-block; width: 3.4em; text-align: left; font-weight: 600; color: var(--ink); font-size: var(--fs-sm); }
 .dx-speedreset { height: 26px; padding: 0 8px; font-size: var(--fs-xs); }
@@ -141,12 +142,12 @@ pre { white-space: pre-wrap; background: #fff4f4; padding: 8px; }
 .dx-preset[aria-checked=true] { background: var(--ink); color: #fff; }
 .dx-presetunit { font-size: var(--fs-xs); color: var(--muted); padding: 0 6px 0 2px; }
 /* the range: ‹ Bars [5] – [8] › ×, at the end of the row */
-.dx-looplabel { display: inline-flex; align-items: center; gap: 2px; height: var(--ctl-h); margin-left: auto; white-space: nowrap;
+.dx-looplabel { display: inline-flex; align-items: center; justify-content: flex-end; min-width: 300px; gap: 2px; height: var(--ctl-h); margin-left: auto; white-space: nowrap;
   color: var(--ink-2); font-size: var(--fs-sm); font-weight: 600; font-variant-numeric: tabular-nums; }
 .dx-looplabel.off { visibility: hidden; }
 .dx-lltext { display: inline-flex; align-items: center; gap: 4px; padding: 0 2px; }
 .dx-lllong { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.dx-looplabel input { width: 3.8em; height: 28px; padding: 0 2px 0 6px; text-align: center; font-weight: 650; color: var(--ink); }
+.dx-looplabel input { width: 3.2em; height: 28px; padding: 0 2px 0 6px; text-align: center; font-weight: 650; color: var(--ink); }
 .dx-llnote { color: var(--warn); padding-left: 2px; }
 .dx-llnote:empty { display: none; }
 .dx-looplabel button { width: 28px; height: 28px; padding: 0; font-size: 17px; line-height: 1; color: var(--ink-2); }
@@ -267,3 +268,8 @@ pre { white-space: pre-wrap; background: #fff4f4; padding: 8px; }
 .dx-scoretools { display: flex; align-items: center; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap; min-height: var(--ctl-h); margin: 0 2px 8px; }
 .dx-tools { display: inline-flex; gap: 8px; margin-left: auto; }
 .dx-editbtn[aria-pressed=true] { background: var(--ink); border-color: var(--ink); color: #fff; }
+/* pitch mode at other speeds: Keep pitch | Tape */
+.dx-pitchmode { display: inline-flex; padding: 2px; gap: 2px; background: var(--tint); border-radius: 8px; flex-shrink: 0; }
+.dx-pitchmode button { height: 26px; padding: 0 8px; border: 0; border-radius: 6px; background: transparent; box-shadow: none; font-size: var(--fs-xs); font-weight: 600; color: var(--ink-2); white-space: nowrap; }
+.dx-pitchmode button:hover { background: rgba(255, 255, 255, .8); }
+.dx-pitchmode button[aria-checked=true] { background: var(--ink); color: #fff; }

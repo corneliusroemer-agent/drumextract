@@ -263,11 +263,16 @@ button.stepbtn { width: 32px; height: 100%; border: 0; box-shadow: none; backgro
   .dx-pos { min-width: 0; font-size: var(--fs-xs); }
   .dx-seek { height: 32px; }
   .dx-opts { flex-wrap: nowrap; gap: 8px; }
-  .dx-transport .dx-speedlbl { font-size: 0; gap: 0; }
-  .dx-speedbox { flex: 1; min-width: 0; gap: 4px; }
-  .dx-speedlbl { flex: 1; min-width: 0; } .dx-speed { flex: 1; width: 0; min-width: 48px; }
-  .dx-speedval { width: 2.8em; font-size: var(--fs-xs); }
-  .dx-speedreset { display: none; }
+  /* speed: a button with the speed opens slider, 1x and Keep pitch | Tape in a popover */
+  .dx-speedbox { position: static; }
+  .dx-speedbtn { display: inline-flex; justify-content: center; width: 3.6em; padding: 0; font-variant-numeric: tabular-nums; }
+  .dx-speedpop { display: none; position: absolute; bottom: calc(100% + 10px); left: 10px; right: 10px; z-index: 12; height: auto; flex-wrap: wrap; gap: 10px 12px;
+    padding: 12px; background: #fff; border: 1px solid var(--line); border-radius: var(--r); box-shadow: 0 6px 20px rgba(24, 35, 51, .18); }
+  .dx-speedbox.open .dx-speedpop { display: flex; }
+  .dx-speedpop .dx-speedlbl { flex: 1 1 100%; gap: 10px; } .dx-speed { flex: 1; width: auto; min-width: 0; height: 36px; }
+  .dx-speedpop .dx-speedval { width: 3em; }
+  .dx-speedpop .dx-pitchmode { margin-left: auto; } .dx-pitchmode button { height: 34px; padding: 0 12px; font-size: var(--fs-sm); }
+  .dx-follow { flex: 1; }
   .dx-follow { min-width: 0; padding: 0 10px; }
   .dx-mixbtn span { display: none; } .dx-mixbtn { width: var(--ctl-h); padding: 0; }
   .dx-keysbtn { display: none; }
@@ -283,7 +288,7 @@ button.stepbtn { width: 32px; height: 100%; border: 0; box-shadow: none; backgro
   .dx-loopbox.open .dx-presets { display: flex; }
   .dx-presetrow { height: auto; }
   .dx-preset { flex: 1; height: 40px; font-size: var(--fs); }
-  .dx-looplabel { position: absolute; bottom: calc(100% + 8px); left: 50%; transform: translateX(-50%); z-index: 11; height: 40px; padding: 0 6px; margin: 0;
+  .dx-looplabel { min-width: 0; position: absolute; bottom: calc(100% + 8px); left: 50%; transform: translateX(-50%); z-index: 11; height: 40px; padding: 0 6px; margin: 0;
     background: #fff; border: 1px solid var(--line); border-radius: 999px; box-shadow: 0 4px 14px rgba(18, 24, 38, .18); font-size: var(--fs); }
   .dx-looplabel button { width: 32px; height: 32px; font-size: 20px; }
   .dx-loopbox .dx-loophint { top: auto; bottom: calc(100% + 56px); left: 50%; transform: translateX(-50%); animation: none; position: fixed; }

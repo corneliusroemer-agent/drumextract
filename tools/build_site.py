@@ -3,7 +3,7 @@
     .venv/bin/python tools/build_site.py          # then: cd docs && python -m http.server 8766 --bind 127.0.0.1
     .venv/bin/python tools/build_site.py --out tmp/build   # a local build elsewhere (previews, tests), docs/ untouched
 
-docs/ is generated: edit site/ (and drumextract/static/player.js, app.css, which the app shares) instead.
+docs/ is generated: edit site/ (and drumextract/static/player.js, app.css, vendor/, which the app shares) instead.
 
 Binary inputs that are not in site/ (both untracked, under webwork/ by default):
   DRUMEXTRACT_MODELS   dir with htdemucs_2s_w16.onnx + adtof_frame_rnn.onnx -> docs/models/ (+ manifest.json)
@@ -83,6 +83,7 @@ def main():
     shutil.copytree(SITE, DOCS, ignore=shutil.ignore_patterns("*.tmp", "__pycache__"), dirs_exist_ok=True)
     for name in SHARED:
         shutil.copy2(APP / name, DOCS / name)
+    shutil.copytree(APP / "vendor", DOCS / "vendor", dirs_exist_ok=True)   # vendored code the player loads (time-stretcher)
     copy_binaries()
     v = version_assets()
     (DOCS / ".nojekyll").write_text("")   # serve files as-is (no Jekyll processing)

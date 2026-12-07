@@ -38,6 +38,9 @@ with sync_playwright() as pw:
     b = pw.chromium.launch(args=["--autoplay-policy=no-user-gesture-required", "--mute-audio"])
     ctx = b.new_context(viewport={"width": 1400, "height": 900})
     ctx.add_init_script(INSTRUMENT)
+    # the checks below read the AudioBufferSourceNodes, which play speeds other than 1x only in Tape mode
+    # (Keep pitch, the default, plays them through time-stretchers: tests/e2e_pitch.py)
+    ctx.add_init_script("localStorage.setItem('drumextract.pitchMode', 'tape')")
     pg = ctx.new_page()
     errors = []; pg.on("pageerror", lambda e: errors.append(str(e)))
     pg.goto(BASE + "?prefetch=0#demo/delay-rock")
@@ -85,7 +88,8 @@ with sync_playwright() as pw:
           and all(abs(r["rate"] - 0.75) < 1e-6 for r in log if abs(r["offset"] - a) < 1e-9), f"{gaps}")
     check("0.75x while looping: stems stay aligned", len({tuple(round(x, 9) for x in w[i]) for i in ids}) == 1)
     # --- 4x (top of the range) while looping: wraps, stem alignment and synth hits on the same clock
-    pg.evaluate("window.__src.length = 0; player.synth.log = []; player.setSpeed(4)")
+    # the engine schedules wraps only 60 ms ahead here, less than the synth's lookahead: the synth must not run past the loop end
+    pg.evaluate("player.engine.loopLookahead = 0.06; window.__src.length = 0; player.synth.log = []; player.setSpeed(4)")
     time.sleep(0.3)
     pos = []
     for _ in range(30): pos.append(pg.evaluate("player.engine.position")); time.sleep(0.1)
@@ -102,7 +106,7 @@ with sync_playwright() as pw:
         return start + (e["t"] - a) / 4
     off = [abs(e["when"] - expected(e)) for e in slog]
     check("4x while looping: synth hits land on the stems' clock", len(slog) >= 4 and max(off) < 1e-6, f"{len(slog)} hits, max off {max(off) if off else None}")
-    pg.evaluate("player.setSpeed(1)")
+    pg.evaluate("player.setSpeed(1); player.engine.loopLookahead = 0.25")
 
     # --- Esc stops looping the bars (like the label's x: loop off, as before the range); L loops the whole song
     pg.click("#job-title"); pg.keyboard.press("Escape"); time.sleep(0.1)
