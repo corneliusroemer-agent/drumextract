@@ -3,13 +3,45 @@
     .venv/bin/python tools/build_site.py          # then: cd docs && python -m http.server 8766 --bind 127.0.0.1
 
 docs/ is generated: edit site/ (and drumextract/static/player.js, app.css, which the app shares) instead.
+
+Binary inputs that are not in site/ (both untracked, under webwork/ by default):
+  DRUMEXTRACT_MODELS   dir with htdemucs_2s_w16.onnx + adtof_frame_rnn.onnx -> docs/models/ (+ manifest.json)
+  DRUMEXTRACT_ORT      onnxruntime-web 1.31.1 dist/ -> docs/vendor/ort/ (WebGPU bundle; its WASM EP is the CPU fallback)
 """
+import hashlib
+import json
+import os
 import shutil
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SITE, DOCS, APP = ROOT / "site", ROOT / "docs", ROOT / "drumextract/static"
 SHARED = ["player.js", "app.css"]   # one copy of the player for both front ends
+MODELS = Path(os.environ.get("DRUMEXTRACT_MODELS", ROOT / "webwork/models"))
+ORT = Path(os.environ.get("DRUMEXTRACT_ORT", ROOT / "webwork/npm/node_modules/onnxruntime-web/dist"))
+MODEL_FILES = ["htdemucs_2s_w16.onnx", "adtof_frame_rnn.onnx"]
+ORT_FILES = ["ort.webgpu.min.mjs", "ort-wasm-simd-threaded.asyncify.mjs", "ort-wasm-simd-threaded.asyncify.wasm"]
+
+
+def sha256(p):
+    h = hashlib.sha256()
+    with open(p, "rb") as f:
+        for b in iter(lambda: f.read(1 << 20), b""):
+            h.update(b)
+    return h.hexdigest()
+
+
+def copy_binaries():
+    (DOCS / "models").mkdir(exist_ok=True)
+    files = {}
+    for name in MODEL_FILES:
+        src = MODELS / name
+        shutil.copy2(src, DOCS / "models" / name)
+        files[name] = {"size": src.stat().st_size, "sha256": sha256(src)}
+    (DOCS / "models/manifest.json").write_text(json.dumps({"version": 1, "files": files}, indent=1) + "\n")
+    (DOCS / "vendor/ort").mkdir(parents=True, exist_ok=True)
+    for name in ORT_FILES:
+        shutil.copy2(ORT / name, DOCS / "vendor/ort" / name)
 
 
 def main():
@@ -19,6 +51,7 @@ def main():
     shutil.copytree(SITE, DOCS, ignore=shutil.ignore_patterns("*.tmp", "__pycache__"), dirs_exist_ok=True)
     for name in SHARED:
         shutil.copy2(APP / name, DOCS / name)
+    copy_binaries()
     (DOCS / ".nojekyll").write_text("")   # serve files as-is (no Jekyll processing)
     total = sum(p.stat().st_size for p in DOCS.rglob("*") if p.is_file())
     big = [(p.relative_to(DOCS), p.stat().st_size) for p in DOCS.rglob("*") if p.is_file() and p.stat().st_size > 50e6]

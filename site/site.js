@@ -1,9 +1,15 @@
-// Static (GitHub Pages) shell: demo list, player view, edits kept in IndexedDB. No server API.
+// Static (GitHub Pages) shell: demo list, in-browser processing of the visitor's own song, player view,
+// edits kept in IndexedDB. No server API.
 import { createPlayer } from './player.js';
+import * as mc from './proc/modelcache.js';
+import { deviceInfo } from './proc/device.js';
+import { isolation } from './proc/isolation.js';
 
 const $ = id => document.getElementById(id);
 const fmtDur = s => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
-const getJSON = async url => { const r = await fetch(url); if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`); return r.json(); };
+const fmtSec = ms => `${(ms / 1000).toFixed(1)} s`;
+const getJSON = async (url, init) => { const r = await fetch(url, init); if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`); return r.json(); };
+const q = new URLSearchParams(location.search);
 
 // ---- tiny IndexedDB key/value store (edits per song) ----
 const idb = (() => {
@@ -19,7 +25,7 @@ const idb = (() => {
            del: k => tx('readwrite', s => s.delete(k)).catch(() => {}) };
 })();
 
-let demos = [], player = null, current = null;
+let demos = [], player = null, current = null, local = null;
 
 async function home() {
   for (const s of ['home', 'job']) $(s).hidden = s !== 'home';
@@ -35,30 +41,39 @@ async function home() {
   }));
 }
 
+// ---- song view (demo or own song) ----
+// spec: {key, title, info, stems: {drums, no_drums, mix} (URLs or AudioBuffers), auto, grids, attribution?}
+async function openSong(spec) {
+  for (const s of ['home', 'job']) $(s).hidden = s !== 'job';
+  current = spec;
+  $('job-title').textContent = spec.title;
+  $('job-info').textContent = spec.info;
+  $('attribution').replaceChildren(...(spec.attribution || []));
+  const saved = await idb.get(spec.key);
+  const res = $('s-res').value;
+  showGrid(spec.grids[res]);
+  $('player').replaceChildren();
+  player = await createPlayer($('player'), {
+    stems: spec.stems, hits: saved || spec.auto, cells: spec.grids[res].cells,
+    onSave: hits => idb.set(spec.key, hits.map(({ t, lane, vel }) => ({ t, lane, vel }))),
+  });
+  window.player = player;
+  document.body.dataset.ready = '1';
+}
+
 async function openDemo(slug) {
   if (!demos.length) demos = await getJSON('demos/index.json');
   const d = demos.find(x => x.slug === slug);
   if (!d) { location.hash = ''; return; }
-  for (const s of ['home', 'job']) $(s).hidden = s !== 'job';
-  current = { key: `edits:demo:${slug}`, base: `demos/${slug}/`, demo: d };
-  $('job-title').textContent = d.name;
-  $('job-info').textContent = `${d.artist} · ${fmtDur(d.duration)} · ${d.transcriber} · beats: ${d.beats} · precomputed`;
-  const att = $('attribution'); att.replaceChildren();
+  const base = `demos/${slug}/`;
   const link = document.createElement('a'); link.href = d.page; link.textContent = `"${d.name}" by ${d.artist}`;
   const lic = document.createElement('a'); lic.href = d.license_url || '#'; lic.textContent = d.license;
-  att.append(link, ' · ', lic);
-  const [auto, grids, saved] = await Promise.all([getJSON(current.base + 'hits.json'), getJSON(current.base + 'grids.json'), idb.get(current.key)]);
-  current.auto = auto; current.grids = grids;
-  const res = $('s-res').value;
-  showGrid(grids[res]);
-  $('player').replaceChildren();
-  player = await createPlayer($('player'), {
-    stems: { drums: current.base + 'drums.ogg', no_drums: current.base + 'no_drums.ogg', mix: current.base + 'original.ogg' },
-    hits: saved || auto, cells: grids[res].cells,
-    onSave: hits => idb.set(current.key, hits.map(({ t, lane, vel }) => ({ t, lane, vel }))),
+  const [auto, grids] = await Promise.all([getJSON(base + 'hits.json'), getJSON(base + 'grids.json')]);
+  return openSong({
+    key: `edits:demo:${slug}`, title: d.name, info: `${d.artist} · ${fmtDur(d.duration)} · ${d.transcriber} · beats: ${d.beats} · precomputed`,
+    stems: { drums: base + 'drums.ogg', no_drums: base + 'no_drums.ogg', mix: base + 'original.ogg' },
+    auto, grids, attribution: [link, ' · ', lic],
   });
-  window.player = player;
-  document.body.dataset.ready = '1';
 }
 
 function showGrid(g) {
@@ -75,11 +90,170 @@ $('reset-hits').onclick = async () => {
   await idb.del(current.key); player?.setHits(current.auto);
 };
 
+// ---- own song: device check, model status, decode, worker pipeline ----
+const PER_MIN = { webgpu: 12, wasm: 160, wasm1: 500 };   // rough seconds of processing per audio minute
+let cfg = null, manifest = null, dev = null, picked = null, worker = null, workerBackend = null;
+
+function backendGuess() {
+  const want = q.get('backend') || $('backend').value;
+  if (want === 'webgpu' || (want === 'auto' && dev?.webgpu)) return 'webgpu';
+  return dev?.isolated ? 'wasm' : 'wasm1';
+}
+const backendLabel = (b, threads) => b === 'webgpu' ? 'WebGPU (GPU)' : `WASM (CPU, ${threads} thread${threads === 1 ? '' : 's'})`;
+
+async function initOwn() {
+  if (q.get('backend')) $('backend').value = q.get('backend');
+  try {
+    cfg = await getJSON('config.json', { cache: 'no-cache' }).catch(() => ({}));
+    // config.json paths are relative to the page (absolute URLs, e.g. Hugging Face, pass through)
+    const abs = u => new URL(u, location.href).href;
+    cfg.modelBase = abs(cfg.modelBase || 'models/');
+    cfg.fileBases = Object.fromEntries(Object.entries(cfg.fileBases || {}).map(([k, v]) => [k, abs(v)]));
+    manifest = await mc.loadManifest('models/manifest.json', { modelBase: cfg.modelBase, fileBases: cfg.fileBases || {} });
+  } catch (e) { $('models').textContent = `Models unavailable: ${e.message}`; }
+  dev = await deviceInfo();
+  const iso = isolation({ maxThreads: Math.min(navigator.hardwareConcurrency || 4, 8) });
+  dev.threads = iso.threads;
+  const parts = [dev.webgpu ? 'WebGPU available' : 'no WebGPU (CPU only)',
+    iso.isolated ? `WASM ${iso.threads} threads` : `WASM single-threaded (${iso.reason})`];
+  if (dev.mobile) parts.push('phones and tablets: the demo songs work, processing your own song needs a desktop browser');
+  $('dev').textContent = parts.join(' · ');
+  await showModelStatus();
+}
+
+async function showModelStatus() {
+  if (!manifest) return;
+  const s = await mc.status(manifest);
+  $('models').textContent = s.bytesToDownload
+    ? `First run downloads the models once (${mc.formatBytes(s.bytesToDownload)}); they are kept in this browser's cache for later visits.${s.fitsInQuota === false ? ' Warning: the browser reports too little free storage to cache them.' : ''}`
+    : `Models are cached in this browser (${mc.formatBytes(s.totalBytes)}): no download needed.`;
+}
+
+async function pick(file) {
+  if (!file) return;
+  $('picked').hidden = false; $('prog').hidden = true;
+  $('pk-name').textContent = file.name;
+  $('pk-info').textContent = 'decoding…';
+  $('pk-warn').hidden = true; $('go').disabled = true;
+  try {
+    const bytes = await file.arrayBuffer();
+    const hashP = crypto.subtle.digest('SHA-256', bytes).then(d => Array.from(new Uint8Array(d).slice(0, 12), b => b.toString(16).padStart(2, '0')).join(''));
+    // OfflineAudioContext at 44.1 kHz: decodeAudioData resamples to the context rate
+    const buf = await new OfflineAudioContext(2, 1, 44100).decodeAudioData(bytes.slice(0));
+    picked = { file, buf, hash: await hashP };
+    const min = buf.duration / 60, est = PER_MIN[backendGuess()] * min;
+    $('pk-info').textContent = `${fmtDur(buf.duration)} · ${buf.numberOfChannels === 1 ? 'mono' : 'stereo'} · estimated processing ≈ ${est < 90 ? Math.round(est) + ' s' : Math.round(est / 60) + ' min'} on ${backendLabel(backendGuess(), dev?.threads || 1)}`;
+    const warn = [];
+    if (buf.duration > 20 * 60) warn.push(`Very long file (${Math.round(min)} min): it needs several GB of memory and will likely crash the tab. Trim it first.`);
+    else if (buf.duration > 8 * 60) warn.push(`Long file (${Math.round(min)} min): processing needs about ${(min * 0.15 + 1).toFixed(1)} GB of memory; close other tabs.`);
+    if (backendGuess() === 'wasm1') warn.push('Without WebGPU or threads this runs on one CPU core and is slow.');
+    if (warn.length) { $('pk-warn').textContent = warn.join(' '); $('pk-warn').hidden = false; }
+    $('go').disabled = false;
+  } catch (e) {
+    picked = null;
+    $('pk-info').textContent = `could not decode this file (${e.message || e}). Try MP3, WAV, FLAC, OGG or M4A.`;
+  }
+}
+
+const STAGES = [
+  ['download', 'Model download'], ['init', 'Load model'], ['separate', 'Separate drums (Demucs)'],
+  ['transcribe', 'Transcribe hits (ADTOF)'], ['beats', 'Beats and bar lines'],
+];
+
+function getWorker(backend) {
+  if (worker && workerBackend === backend) return worker;
+  worker?.terminate();
+  worker = new Worker(new URL('./proc/pipeline-worker.js', import.meta.url), { type: 'module' });
+  workerBackend = backend;
+  return worker;
+}
+
+async function process() {
+  if (!picked) return;
+  const { buf, file, hash } = picked;
+  $('go').disabled = true; $('prog').hidden = false; $('pr-err').hidden = true;
+  const rows = {};
+  $('stages').replaceChildren(...STAGES.map(([id, label]) => {
+    const li = document.createElement('li'); li.dataset.stage = id;
+    li.innerHTML = '<span></span><progress max="1" value="0"></progress><span class="ms"></span>';
+    li.firstChild.textContent = label; rows[id] = li; return li;
+  }));
+  const want = q.get('backend') || $('backend').value;
+  $('pr-backend').textContent = want === 'auto' ? 'choosing backend…' : backendLabel(want === 'webgpu' ? 'webgpu' : 'wasm', dev?.threads || 1);
+  const t0 = performance.now();
+  const tick = setInterval(() => { $('pr-elapsed').textContent = `elapsed ${fmtSec(performance.now() - t0)}`; }, 200);
+  const left = buf.getChannelData(0).slice(), right = (buf.numberOfChannels > 1 ? buf.getChannelData(1) : buf.getChannelData(0)).slice();
+  const w = getWorker(want);
+  let stageT = performance.now(), active = null;
+  const setActive = (st) => {
+    if (active === st) return;
+    for (const [id] of STAGES) { if (id === st) break; if (!rows[id].classList.contains('done')) { rows[id].classList.add('done'); rows[id].querySelector('progress').value = 1; } }
+    rows[active]?.classList.remove('active');
+    active = st; rows[st]?.classList.add('active'); stageT = performance.now();
+  };
+  try {
+    const r = await new Promise((resolve, reject) => {
+      w.onmessage = (e) => {
+        const m = e.data;
+        if (m.type === 'progress') {
+          setActive(m.stage);
+          rows[m.stage].querySelector('progress').value = m.frac;
+          const ms = rows[m.stage].querySelector('.ms');
+          if (m.stage === 'download' && m.info?.total) ms.textContent = m.info.source === 'cache' ? 'cached' : m.info.done ? `${(m.info.done / 1e6).toFixed(0)}/${(m.info.total / 1e6).toFixed(0)} MB` : '';
+          else ms.textContent = fmtSec(performance.now() - stageT);
+          if (m.stage === 'init' && m.info?.backend) $('pr-backend').textContent = backendLabel(m.info.backend, m.info.numThreads ?? dev?.threads ?? 1);
+        } else if (m.type === 'stage') {
+          if (m.stage === 'model') { for (const id of ['download', 'init']) { rows[id].classList.add('done'); rows[id].querySelector('progress').value = 1; } }
+          else { rows[m.stage].classList.add('done'); rows[m.stage].classList.remove('active'); rows[m.stage].querySelector('.ms').textContent = fmtSec(m.ms); }
+        } else if (m.type === 'error') reject(new Error(m.message));
+        else if (m.type === 'result') resolve(m);
+      };
+      w.onerror = (e) => reject(new Error(e.message || 'worker failed to start'));
+      w.postMessage({ cmd: 'run', left, right, backend: want, manifestUrl: new URL('models/manifest.json', location.href).href,
+        modelBase: cfg?.modelBase, fileBases: cfg?.fileBases || {}, ortUrl: new URL('vendor/ort/ort.webgpu.min.mjs', location.href).href,
+        numThreads: Number(q.get('threads')) || undefined }, [left.buffer, right.buffer]);
+    });
+    clearInterval(tick);
+    const total = performance.now() - t0;
+    $('pr-elapsed').textContent = `done in ${fmtSec(total)}`;
+    const toBuf = ([L, R]) => { const b = new AudioBuffer({ numberOfChannels: 2, length: L.length, sampleRate: 44100 }); b.copyToChannel(L, 0); b.copyToChannel(R, 1); return b; };
+    const stats = { backend: r.backend, numThreads: r.numThreads, isolated: r.isolated, timings: r.timings, wallMs: Math.round(total), duration: buf.duration, hits: r.hits.length, cacheSource: r.cacheSource };
+    window.lastRun = { ...stats, hitsList: r.hits, analysis: r.analysis };
+    console.log('drumextract run', stats);
+    local = {
+      key: `edits:file:${hash}`, title: file.name.replace(/\.[^.]+$/, ''),
+      info: `${fmtDur(buf.duration)} · processed in this browser on ${backendLabel(r.backend, r.numThreads)} in ${fmtSec(total)} · ${r.hits.length} hits · beats: ${r.analysis.beat_tracker}`,
+      stems: { drums: toBuf(r.drums), no_drums: toBuf(r.no_drums), mix: buf }, auto: r.hits, grids: r.grids, analysis: r.analysis,
+    };
+    $('go').disabled = false;
+    showModelStatus();
+    location.hash = '#mine';
+  } catch (e) {
+    clearInterval(tick);
+    console.error(e);
+    $('pr-err').textContent = `Processing failed: ${String(e.message || e).split('\n')[0]}${want !== 'wasm' ? ' — try Backend: WASM.' : ''}`;
+    $('pr-err').hidden = false; $('go').disabled = false;
+    worker?.terminate(); worker = null;
+  }
+}
+
+$('file').addEventListener('change', e => pick(e.target.files[0]));
+const drop = $('drop');
+drop.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('file').click(); } });
+for (const ev of ['dragenter', 'dragover']) drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add('over'); });
+for (const ev of ['dragleave', 'drop']) drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove('over'); });
+drop.addEventListener('drop', e => pick(e.dataTransfer.files[0]));
+$('go').addEventListener('click', process);
+$('backend').addEventListener('change', () => { if (picked) pick(picked.file); });
+
 async function route() {
   if (player) { player.destroy(); player = null; }
   document.body.dataset.ready = '';
   const m = location.hash.match(/^#demo\/([\w-]+)/);
-  return m ? openDemo(m[1]) : home();
+  if (m) return openDemo(m[1]);
+  if (location.hash === '#mine') { if (local) return openSong(local); location.hash = ''; return; }
+  return home();
 }
 window.addEventListener('hashchange', route);
 route();
+initOwn();
