@@ -1,6 +1,6 @@
-// Static (GitHub Pages) shell: demo list, in-browser processing of the visitor's own song, player view,
-// edits kept in IndexedDB. No server API.
-import { createPlayer } from './player.js';
+// Static (GitHub Pages) shell: home (hero player, song picker, own song), in-browser processing of the visitor's own
+// song, player view. Edits, grid settings and processed songs are kept in IndexedDB. No server API.
+import { createPlayer, AudioEngine, Synth, LANES, LANE_NAMES } from './player.js';
 import * as mc from './proc/modelcache.js';
 import { deviceInfo } from './proc/device.js';
 import { isolation } from './proc/isolation.js';
@@ -11,8 +11,11 @@ const fmtDur = s => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart
 const fmtSec = ms => `${(ms / 1000).toFixed(1)} s`;
 const getJSON = async (url, init) => { const r = await fetch(url, init); if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`); return r.json(); };
 const q = new URLSearchParams(location.search);
+const SITE_TITLE = document.title;
+const node = (tag, text, attrs = {}) => { const e = document.createElement(tag); if (text != null) e.textContent = text; Object.assign(e, attrs); return e; };
+const isTouch = matchMedia('(pointer: coarse)').matches;
 
-// ---- tiny IndexedDB key/value store (edits per song) ----
+// ---- tiny IndexedDB key/value store: edits and grid settings per song, processed songs ----
 const idb = (() => {
   let dbp = null;
   const open = () => dbp || (dbp = new Promise((res, rej) => {
@@ -21,84 +24,369 @@ const idb = (() => {
     rq.onsuccess = () => res(rq.result); rq.onerror = () => rej(rq.error);
   }));
   const tx = async (mode, fn) => { const db = await open(); return new Promise((res, rej) => {
-    const t = db.transaction('kv', mode), r = fn(t.objectStore('kv')); t.oncomplete = () => res(r?.result); t.onerror = () => rej(t.error); }); };
-  return { get: k => tx('readonly', s => s.get(k)).catch(() => undefined), set: (k, v) => tx('readwrite', s => s.put(v, k)).catch(() => {}),
-           del: k => tx('readwrite', s => s.delete(k)).catch(() => {}) };
+    const t = db.transaction('kv', mode), r = fn(t.objectStore('kv')); t.oncomplete = () => res(r?.result); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error); }); };
+  return { get: k => tx('readonly', s => s.get(k)).catch(() => undefined), set: (k, v) => tx('readwrite', s => s.put(v, k)),
+           del: k => tx('readwrite', s => s.delete(k)).catch(() => {}),
+           keys: prefix => tx('readonly', s => s.getAllKeys(IDBKeyRange.bound(prefix, prefix + '￿'))).catch(() => []) };
 })();
 
-let demos = [], player = null, current = null, local = null, settings = null;
+// ---- processed songs, kept in this browser: song:<hash> (metadata, hits, grid) and audio:<hash> (the original file and
+// the two stems as 16-bit PCM). The oldest go when there are more than MAX_SONGS.
+const MAX_SONGS = 6;
+async function savedSongs() {
+  const keys = await idb.keys('song:');
+  const all = await Promise.all(keys.map(k => idb.get(k)));
+  return all.filter(Boolean).sort((a, b) => b.created - a.created);
+}
+const toInt16 = ([L, R]) => {
+  const out = new Int16Array(L.length * 2);
+  for (let i = 0; i < L.length; i++) { out[2 * i] = Math.max(-32768, Math.min(32767, Math.round(L[i] * 32767))); out[2 * i + 1] = Math.max(-32768, Math.min(32767, Math.round(R[i] * 32767))); }
+  return out;
+};
+const fromInt16 = (pcm, sampleRate = 44100) => {
+  const n = pcm.length / 2, b = new AudioBuffer({ numberOfChannels: 2, length: n, sampleRate }), L = new Float32Array(n), R = new Float32Array(n);
+  for (let i = 0; i < n; i++) { L[i] = pcm[2 * i] / 32767; R[i] = pcm[2 * i + 1] / 32767; }
+  b.copyToChannel(L, 0); b.copyToChannel(R, 1);
+  return b;
+};
+async function saveSong(meta, audio) {
+  try {
+    navigator.storage?.persist?.().catch(() => {});
+    await idb.set(`audio:${meta.hash}`, audio);
+    await idb.set(`song:${meta.hash}`, meta);
+    const songs = await savedSongs();
+    for (const s of songs.slice(MAX_SONGS)) await deleteSong(s.hash);
+    return true;
+  } catch (e) { console.warn('could not keep the song in this browser', e); return false; }
+}
+async function deleteSong(hash) {
+  for (const k of [`song:${hash}`, `audio:${hash}`, `edits:file:${hash}`, `settings:edits:file:${hash}`]) await idb.del(k);
+}
 
-// Compact layout (phones, portrait or landscape): grid/export controls collapse into a <details>, the transport
-// bar sits at the bottom of the screen. Must match the media query in site.css.
-const compact = matchMedia('(max-width: 700px), (pointer: coarse) and (max-height: 500px)');
-const syncCompact = () => { $('gridctl').open = !compact.matches; };
-compact.addEventListener('change', syncCompact);
-syncCompact();
+let demos = [], previews = {}, player = null, current = null, local = null, settings = null, lastOpened = null;
+const loadDemos = async () => {
+  if (!demos.length) demos = await getJSON('demos/index.json');
+  return demos;
+};
+const loadPreview = slug => previews[slug] || (previews[slug] = getJSON(`demos/${slug}/preview.json`).catch(() => null));
+
+// ---- groove picture: a few bars of hits on the five lanes (an image, not a control) ----
+const SVGNS = 'http://www.w3.org/2000/svg';
+function grooveSVG(p, { cell = 7, lane = 7, gap = 1, labels = false } = {}) {
+  const lw = labels ? 50 : 0, n = p.cells.length, W = lw + n * cell, H = LANES.length * lane;
+  const svg = document.createElementNS(SVGNS, 'svg');
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.setAttribute('class', 'groove');
+  svg.setAttribute('preserveAspectRatio', labels ? 'xMinYMid meet' : 'none');
+  let d = '';
+  p.cells.forEach((c, i) => { if (c.sub === 0) d += `M${lw + i * cell} 0V${H}`; });
+  const lines = document.createElementNS(SVGNS, 'path'); lines.setAttribute('d', d); lines.setAttribute('class', 'groove-beat'); svg.append(lines);
+  const bars = document.createElementNS(SVGNS, 'path');
+  bars.setAttribute('d', p.cells.map((c, i) => c.beat === 0 && c.sub === 0 ? `M${lw + i * cell} 0V${H}` : '').join('') + `M${W} 0V${H}`);
+  bars.setAttribute('class', 'groove-bar'); svg.append(bars);
+  if (labels) LANES.forEach((l, k) => {
+    const t = document.createElementNS(SVGNS, 'text'); t.setAttribute('x', 0); t.setAttribute('y', k * lane + lane * 0.68); t.setAttribute('class', 'groove-lane'); t.textContent = LANE_NAMES[l]; svg.append(t);
+  });
+  const T = p.cells.map(c => c.t);
+  for (const h of p.hits) {
+    let i = 0; for (let k = 0; k < T.length; k++) if (Math.abs(T[k] - h.t) < Math.abs(T[i] - h.t)) i = k;
+    const r = document.createElementNS(SVGNS, 'rect'), l = LANES.indexOf(h.lane);
+    if (l < 0) continue;
+    r.setAttribute('x', lw + i * cell + gap); r.setAttribute('y', l * lane + gap); r.setAttribute('width', cell - 2 * gap); r.setAttribute('height', lane - 2 * gap);
+    r.setAttribute('rx', Math.min(2, cell / 4)); r.setAttribute('class', `groove-hit lane-${h.lane}`);
+    svg.append(r);
+  }
+  const ph = document.createElementNS(SVGNS, 'line');
+  ph.setAttribute('x1', 0); ph.setAttribute('x2', 0); ph.setAttribute('y1', 0); ph.setAttribute('y2', H); ph.setAttribute('class', 'groove-head');
+  svg.append(ph);
+  svg.dataset.lw = lw; svg.dataset.w = W;
+  return svg;
+}
+// the first two complete bars of a hit list (own songs have no preview files)
+function previewOf(hits, cells) {
+  const bars = [...new Set(cells.map(c => c.bar))], full = bars.find(b => { const c = cells.find(x => x.bar === b); return c.beat === 0 && c.sub === 0; }) ?? bars[0];
+  const i = bars.indexOf(full), sel = cells.filter(c => c.bar >= full && c.bar < (bars[i + 2] ?? Infinity));
+  if (!sel.length) return { cells: [], hits: [] };
+  const a = sel[0].t, b = cells[cells.indexOf(sel[sel.length - 1]) + 1]?.t ?? sel[sel.length - 1].t + 0.2;
+  return { a, b, cells: sel.map(c => ({ ...c, t: c.t - a })), hits: hits.filter(h => h.t >= a && h.t < b).map(h => ({ t: h.t - a, lane: h.lane })) };
+}
+
+// ---- preview player: two bars of a demo on a loop, with the real A/B switch. One at a time. ----
+const pv = { engine: null, slug: null, side: 'A', raf: 0, svgs: [], onStop: null, starting: null };
+function pvGains() {
+  const e = pv.engine; if (!e) return;
+  e.setMute('drums', pv.side !== 'A'); e.setMute('synth', pv.side !== 'B'); e.setVolume('no_drums', pv.side === 'none' ? 0 : -14);
+}
+function pvStop() {
+  if (!pv.engine) return;
+  cancelAnimationFrame(pv.raf);
+  pv.synth?.destroy(); pv.engine.pause(); pv.engine.ctx.close();
+  for (const s of pv.svgs) s.querySelector('.groove-head')?.setAttribute('transform', 'translate(-10 0)');
+  pv.engine = null; pv.slug = null; pv.svgs = [];
+  const f = pv.onStop; pv.onStop = null; f?.();
+}
+// start slug's preview (called inside the click: the AudioContext is created and resumed in the user gesture)
+async function pvPlay(slug, svgs, onStop) {
+  pvStop();
+  const p = await loadPreview(slug);
+  if (!p) return;
+  const engine = new AudioEngine();
+  const resumed = engine.ctx.resume();
+  pv.engine = engine; pv.slug = slug; pv.svgs = svgs; pv.onStop = onStop;
+  const base = `demos/${slug}/`;
+  engine.addBus('drums', 0); engine.addBus('no_drums', -14);
+  pv.synth = new Synth(engine, { db: -4 });
+  pv.synth.setHits(p.hits);
+  pvGains();
+  await Promise.all([engine.load([{ id: 'drums', url: base + 'preview-drums.ogg' }, { id: 'no_drums', url: base + 'preview-no_drums.ogg' }]), resumed]);
+  if (pv.engine !== engine) return;   // stopped or replaced while loading
+  engine.setLoop({ a: 0, b: p.b - p.a });
+  await engine.play();
+  const len = p.b - p.a;
+  const frame = () => {
+    if (pv.engine !== engine) return;
+    const pos = engine.audiblePosition() % len, f = pos / len;
+    for (const s of pv.svgs) { const lw = +s.dataset.lw, w = +s.dataset.w; s.querySelector('.groove-head').setAttribute('transform', `translate(${(lw + f * (w - lw)).toFixed(2)} 0)`); }
+    pv.raf = requestAnimationFrame(frame);
+  };
+  pv.raf = requestAnimationFrame(frame);
+}
+
+// ---- hero: the first demo's preview with play, A/B and a link into the song ----
+let heroSlug = null;
+function setHeroSide(side) {
+  pv.side = side; pvGains();
+  for (const b of document.querySelectorAll('.hp-seg [role=radio]')) { const on = b.dataset.side === side; b.setAttribute('aria-checked', String(on)); b.tabIndex = on ? 0 : -1; }
+}
+const PLAY_ICON = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6 3.8v12.4a.8.8 0 0 0 1.2.7l10-6.2a.8.8 0 0 0 0-1.4l-10-6.2A.8.8 0 0 0 6 3.8z"/></svg>';
+const STOP_ICON = '<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="5" y="5" width="10" height="10" rx="1.5"/></svg>';
+async function renderHero() {
+  const d = demos[0], p = d && await loadPreview(d.slug);
+  if (!p) { $('hero').hidden = true; return; }
+  heroSlug = d.slug;
+  const b1 = barNo(p, p.bars[0]), b2 = barNo(p, p.bars[1]);
+  $('hp-title').textContent = d.name;
+  $('hp-meta').textContent = `Bars ${b1}–${b2} · ${Math.round(d.bpm)} BPM · ${d.artist}`;
+  $('hp-grid').replaceChildren(grooveSVG(p, { cell: 12, lane: 15, gap: 1.5, labels: true }));
+  $('hp-open').href = `#demo/${d.slug}`;
+  $('hp-open').onclick = () => { pending = { bars: p.bars, side: pv.side }; autoplay = true; };
+}
+// display number of a grid bar (the first complete bar is 1), from the song's grid
+const barNo = (p, bar) => bar - (p.bar1 ?? p.bars[0]) + 1;
+const heroPlaying = () => pv.slug === heroSlug && pv.svgs.includes($('hp-grid').firstChild);
+$('hp-play').addEventListener('click', () => {
+  if (heroPlaying()) return pvStop();
+  setRowButtons(null);
+  pvPlay(heroSlug, [$('hp-grid').firstChild], () => setHeroButton(false));
+  setHeroButton(true);
+});
+function setHeroButton(on) {
+  $('hp-play').innerHTML = on ? STOP_ICON : PLAY_ICON;
+  $('hp-play').setAttribute('aria-label', on ? 'Stop' : 'Play these two bars');
+}
+for (const b of document.querySelectorAll('.hp-seg [role=radio]')) b.addEventListener('click', () => setHeroSide(b.dataset.side));
+document.querySelector('.hp-seg').addEventListener('keydown', e => {
+  const btns = [...document.querySelectorAll('.hp-seg [role=radio]')], k = e.key;
+  if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(k)) return;
+  e.preventDefault();
+  const i = Math.max(0, btns.indexOf(document.activeElement)), j = (i + (k === 'ArrowRight' || k === 'ArrowDown' ? 1 : 2)) % 3;
+  btns[j].click(); btns[j].focus();
+});
+
+// ---- song picker: demo rows (groove, title link, facts, Preview), then this browser's own songs ----
+const tempoWord = bpm => bpm < 90 ? 'slow' : bpm < 130 ? 'mid-tempo' : 'fast';
+function setRowButtons(active) {
+  for (const b of document.querySelectorAll('.song-preview')) {
+    const on = b === active;
+    b.setAttribute('aria-pressed', String(on));
+    b.querySelector('.pv-label').textContent = on ? 'Stop' : 'Preview';
+  }
+}
+function songRow({ href, title, facts, blurb, groove, slug, onDelete }) {
+  const li = node('li', null, { className: 'song' });
+  const g = node('div', null, { className: 'song-groove' });
+  if (groove) g.append(groove);
+  const body = node('div', null, { className: 'song-body' });
+  const h = node('h3', null, { className: 'song-title' });
+  const a = node('a', title, { href });
+  a.addEventListener('click', () => { autoplay = true; lastOpened = href; });
+  h.append(a);
+  body.append(h, node('p', facts, { className: 'song-facts num' }));
+  if (blurb) body.append(node('p', blurb, { className: 'song-blurb' }));
+  const act = node('div', null, { className: 'song-actions' });
+  if (slug) {
+    const b = node('button', null, { type: 'button', className: 'song-preview' });
+    b.setAttribute('aria-pressed', 'false'); b.setAttribute('aria-label', `Preview two bars of ${title}`);
+    b.innerHTML = `${PLAY_ICON}<span class="pv-label">Preview</span>`;
+    b.addEventListener('click', () => {
+      if (b.getAttribute('aria-pressed') === 'true') return pvStop();
+      setHeroButton(false);
+      pvPlay(slug, [groove], () => setRowButtons(null));
+      setRowButtons(b);
+    });
+    act.append(b);
+  }
+  if (onDelete) {
+    const b = node('button', 'Delete', { type: 'button', className: 'song-delete' });
+    b.setAttribute('aria-label', `Delete ${title} from this browser`);
+    b.addEventListener('click', onDelete);
+    act.append(b);
+  }
+  li.append(g, body, act);
+  return li;
+}
+async function renderPicker() {
+  const edited = await Promise.all(demos.map(d => idb.get(`edits:demo:${d.slug}`)));
+  const ps = await Promise.all(demos.map(d => loadPreview(d.slug)));
+  $('demos').replaceChildren(...demos.map((d, i) => songRow({
+    href: `#demo/${d.slug}`, title: d.name, slug: ps[i] ? d.slug : null, blurb: d.blurb || '',
+    facts: [...(d.tags || []), `${Math.round(d.bpm)} BPM, ${tempoWord(d.bpm)}`, fmtDur(d.duration), ...(edited[i] ? ['your edits saved'] : [])].join(' · '),
+    groove: ps[i] ? grooveSVG(ps[i]) : null,
+  })));
+  await renderMine();
+}
+async function renderMine() {
+  const songs = await savedSongs();
+  $('mine-block').hidden = !songs.length;
+  $('mine').replaceChildren(...songs.map(s => songRow({
+    href: `#song/${s.hash}`, title: s.title, groove: s.preview?.cells?.length ? grooveSVG(s.preview) : null,
+    facts: [`${Math.round(s.bpm)} BPM`, fmtDur(s.duration), `processed ${new Date(s.created).toLocaleDateString()}`, s.mb ? `${s.mb.toFixed(0)} MB stored` : ''].filter(Boolean).join(' · '),
+    onDelete: async () => { if (!confirm(`Delete "${s.title}" and your edits to it from this browser?`)) return; await deleteSong(s.hash); renderMine(); },
+  })));
+}
 
 async function home() {
   document.body.dataset.view = 'home';
+  document.title = SITE_TITLE;
   for (const s of ['home', 'job']) $(s).hidden = s !== 'home';
-  if (!demos.length) demos = await getJSON('demos/index.json');
-  const edited = await Promise.all(demos.map(d => idb.get(`edits:demo:${d.slug}`)));
-  $('demos').replaceChildren(...demos.map((d, i) => {
-    const a = document.createElement('a');
-    a.className = 'demo'; a.href = `#demo/${d.slug}`; a.dataset.slug = d.slug;
-    a.innerHTML = `<b></b><small></small><small>${fmtDur(d.duration)} · ${d.bpm.toFixed(0)} BPM · ${d.hits} hits${edited[i] ? ' · <span class="edited">edited</span>' : ''}</small>`;
-    a.querySelector('b').textContent = d.name;
-    a.querySelector('small').textContent = `${d.artist} · ${d.license}`;
-    return a;
-  }));
+  await loadDemos();
+  await Promise.all([renderHero(), renderPicker()]);
+  const target = location.hash === '#own' || location.hash === '#songs' ? $(location.hash.slice(1)) : null;
+  if (target) target.scrollIntoView({ block: 'start' });
+  // back from a song: focus the link that opened it
+  const back = lastOpened && document.querySelector(`.song-title a[href="${lastOpened}"]`);
+  if (back) back.focus({ preventScroll: !!target });
 }
+// a song opened by a click starts playing as soon as it is loaded (the click is the user gesture audio needs);
+// pending: {bars, side} to start on (from the hero)
+let autoplay = false, pending = null;
 
 // ---- song view (demo or own song) ----
-// spec: {key, title, info, stems: {drums, no_drums, mix} (URLs or AudioBuffers), auto, grids, attribution?}
+// spec: {key, title, meta: [nodes], badge?, about: [[label, text | node]], stems: {drums, no_drums, mix} (URLs or AudioBuffers),
+//        auto, grids, analysis}
+function scoreHint() {
+  const p = node('div', null, { className: 'scorehint' });
+  const legend = node('ul', null, { className: 'legend' });
+  legend.setAttribute('aria-label', 'Lanes');
+  for (const [k, n] of [['cy', 'Cymbal'], ['hh', 'Hi-hat'], ['tt', 'Toms'], ['sd', 'Snare'], ['bd', 'Kick']]) legend.append(node('li', n, { className: `lane-key lane-key-${k}` }));
+  const tip = node('p', isTouch ? 'Tap the bar numbers to jump there. Long-press them and drag to loop bars. Turn on Edit hits to change the transcription.'
+    : 'Click a cell to add or remove a hit. Drag across the bar numbers to loop bars; drag the loop\'s edges to change it.', { className: 'tips' });
+  p.append(legend, tip);
+  return p;
+}
 async function openSong(spec) {
+  pvStop(); setHeroButton(false); setRowButtons(null);
   document.body.dataset.view = 'job';
   for (const s of ['home', 'job']) $(s).hidden = s !== 'job';
   current = spec;
+  document.title = `${spec.title} – DrumExtract`;
   $('job-title').textContent = spec.title;
-  $('job-info').textContent = spec.info;
-  $('attribution').replaceChildren(...(spec.attribution || []));
-  $('attribution-m').replaceChildren(...(spec.attribution || []).map(n => n.cloneNode?.(true) ?? n));
+  $('job-badge').hidden = !spec.badge; $('job-badge').textContent = spec.badge || '';
+  $('job-title').focus({ preventScroll: true });
+  window.scrollTo(0, 0);
+  renderSongMenu();
   const [saved, sv] = await Promise.all([idb.get(spec.key), idb.get('settings:' + spec.key)]);
   settings = { resolution: 16, tempo_factor: 1, meter: 0, phase: 0, nudge: 0, ...(sv || {}) };
   setControls();
+  setGridPanel(!isDefault(settings));
   const g = currentGrid();
   showGrid(g);
+  $('reset-hits').hidden = !saved;
   $('player').replaceChildren();
   player = await createPlayer($('player'), {
-    stems: spec.stems, hits: saved || spec.auto, cells: g.cells,
-    onSave: hits => idb.set(spec.key, hits.map(({ t, lane, vel }) => ({ t, lane, vel }))),
+    stems: spec.stems, hits: saved || spec.auto, cells: g.cells, beforeScore: scoreHint(),
+    onSave: hits => { $('reset-hits').hidden = false; return idb.set(spec.key, hits.map(({ t, lane, vel }) => ({ t, lane, vel }))); },
   });
   window.player = player;
   document.body.dataset.ready = '1';
+  if (pending) {
+    const { bars, side } = pending; pending = null;
+    player.setLoopBars(bars);
+    if (side) player.setSide(side);
+  }
+  if (autoplay) { autoplay = false; player.engine.play(); }
 }
 
+// song switcher in the player: every demo and saved song, as links
+async function renderSongMenu() {
+  const songs = await savedSongs();
+  const items = [...demos.map(d => [`#demo/${d.slug}`, d.name]), ...songs.map(s => [`#song/${s.hash}`, s.title])];
+  $('songmenu-list').replaceChildren(...items.map(([href, t]) => {
+    const li = node('li'), a = node('a', t, { href, className: 'menu-item' });
+    if (href === location.hash) a.setAttribute('aria-current', 'page');
+    a.addEventListener('click', () => { $('songmenu').open = false; autoplay = true; });
+    li.append(a); return li;
+  }));
+}
+$('shortcuts-item').addEventListener('click', () => { $('songmenu').open = false; player?.showShortcuts(); });
+
 async function openDemo(slug) {
-  if (!demos.length) demos = await getJSON('demos/index.json');
+  await loadDemos();
   const d = demos.find(x => x.slug === slug);
   if (!d) { location.hash = ''; return; }
   const base = `demos/${slug}/`;
-  const link = document.createElement('a'); link.href = d.page; link.textContent = `"${d.name}" by ${d.artist}`;
-  const lic = document.createElement('a'); lic.href = d.license_url || '#'; lic.textContent = d.license;
   const [auto, grids, analysis] = await Promise.all([getJSON(base + 'hits.json'), getJSON(base + 'grids.json'), getJSON(base + 'analysis.json')]);
+  const artist = node('a', d.artist, { href: d.page });
   return openSong({
-    key: `edits:demo:${slug}`, title: d.name, info: `${d.artist} · ${fmtDur(d.duration)} · ${d.transcriber} · beats: ${d.beats} · precomputed`,
+    key: `edits:demo:${slug}`, title: d.name, meta: [artist, ` · ${fmtDur(d.duration)}`],
+    about: [['Song', node('span', '')], ['Drum transcription', d.transcriber], ['Beat tracking', d.beats], ['Processing', 'Precomputed for this demo']],
+    credit: [node('a', `"${d.name}" by ${d.artist}`, { href: d.page }), ' · ', node('a', d.license, { href: d.license_url || '#' })],
     stems: { drums: base + 'drums.ogg', no_drums: base + 'no_drums.ogg', mix: base + 'original.ogg' },
-    auto, grids, analysis, attribution: [link, ' · ', lic],
+    auto, grids, analysis,
   });
 }
+// an own song: from memory right after processing, else from this browser's storage
+async function openOwn(hash) {
+  if (local?.hash === hash) return openSong(local);
+  const [meta, audio] = await Promise.all([idb.get(`song:${hash}`), idb.get(`audio:${hash}`)]);
+  if (!meta || !audio) { location.hash = ''; return; }
+  const mix = await new AudioContext({ sampleRate: 44100 }).decodeAudioData(audio.mix.slice(0)).catch(() => null);
+  local = specOf(meta, { drums: fromInt16(audio.drums), no_drums: fromInt16(audio.no_drums), ...(mix ? { mix } : {}) });
+  return openSong(local);
+}
+function specOf(meta, stems) {
+  return {
+    hash: meta.hash, key: `edits:file:${meta.hash}`, title: meta.title, meta: [fmtDur(meta.duration)],
+    badge: meta.badge, about: meta.about, stems, auto: meta.hits, grids: meta.grids, analysis: meta.analysis,
+  };
+}
 
-// user-facing beat tracker name; the technical one is in the Running-locally box
+// user-facing beat tracker name
 const beatLabel = src => {
   const base = String(src || '').split(/[:+]/)[0];
-  return (base.startsWith('js fallback') ? 'beats estimated in browser' : `beats: ${base}`) + (/\+ov/.test(src || '') ? ' (adjusted)' : '');
+  return (base.startsWith('js fallback') ? 'estimated in the browser (onset autocorrelation)' : base) + (/\+ov/.test(src || '') ? ', adjusted' : '');
 };
 function showGrid(g) {
   const s = g.summary;
-  $('grid-summary').textContent = `≈${s.median_bpm} BPM · ${s.meter}/4 · bar 1 at ${s.first_downbeat.toFixed(2)} s · ${beatLabel(s.source)}`;
-  $('grid-summary-m').textContent = `≈${s.median_bpm} BPM · ${s.meter}/4`;
+  const bars = new Set(g.cells.map(c => c.bar)).size;
+  $('grid-summary').textContent = `≈${s.median_bpm} BPM · ${s.meter}/4`;
+  $('job-info').replaceChildren(...current.meta, ` · ${Math.round(s.median_bpm)} BPM · ${s.meter}/4 · ${bars} bars`);
+  const dl = $('about-body');
+  dl.replaceChildren();
+  const rows = [...current.about.filter(([k]) => k !== 'Song'), ['Grid', `${s.median_bpm} BPM, ${s.meter}/4, first downbeat at ${s.first_downbeat.toFixed(2)} s`], ['Beats from', beatLabel(s.source)]];
+  if (current.credit) rows.unshift(['Song', current.credit]);
+  for (const [k, v] of rows) { const dd = document.createElement('dd'); dd.append(...(Array.isArray(v) ? v : [v])); dl.append(node('dt', k), dd); }
 }
+function setGridPanel(open) { $('gridctl').hidden = !open; $('fixgrid-btn').setAttribute('aria-expanded', String(open)); }
+$('fixgrid-btn').addEventListener('click', () => setGridPanel($('gridctl').hidden));
+// menus (<details>): close on a click outside and on Esc (focus back on the summary), before the player sees the key
+document.addEventListener('click', e => { for (const m of document.querySelectorAll('details.menu[open]')) if (!m.contains(e.target)) m.open = false; });
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape') return;
+  const m = document.querySelector('details.menu[open]');
+  if (!m) return;
+  m.open = false; m.querySelector('summary').focus();
+  e.preventDefault(); e.stopPropagation();
+}, true);
 // grid settings: precomputed grids for the defaults, gridFrom (same code as the Python app) otherwise
 const isDefault = s => s.tempo_factor === 1 && !s.meter && !s.phase && !s.nudge;
 function currentGrid() {
@@ -106,28 +394,46 @@ function currentGrid() {
 }
 function setControls() {
   $('s-res').value = settings.resolution; $('s-tf').value = settings.tempo_factor; $('s-meter').value = settings.meter;
-  $('s-ph').textContent = settings.phase; $('s-nudge').value = Math.round(settings.nudge * 1000);
+  $('s-ph').textContent = settings.phase > 0 ? `+${settings.phase}` : settings.phase; $('s-nudge').value = Math.round(settings.nudge * 1000);
 }
 function applySettings(patch) {
   if (!current) return;
+  const offsetOnly = Object.keys(patch).every(k => k === 'nudge');
   Object.assign(settings, patch);
   setControls();
   const g = currentGrid();
+  // keep the bar under the playhead where it is on screen (the grid re-renders); an offset change leaves a 300 ms
+  // ghost of the hits where they were, so the slide under the fixed bar lines is visible
+  const rowOf = () => player?.score.rows?.[player.score.cellRow?.[Math.max(0, player.score._cur)]]?.svg;
+  const r0 = rowOf()?.getBoundingClientRect().top;
+  const ghosts = offsetOnly ? [...document.querySelectorAll('.dx-row .dx-hits')].map(gq => gq.cloneNode(true)) : [];
   showGrid(g); player?.setGrid(g.cells);   // score only; audio keeps playing
-  idb.set('settings:' + current.key, { ...settings });
+  if (player) { const f = player.score.follow; player.score.follow = false; player.score.update(player.engine.audiblePosition()); player.score.follow = f; }
+  const r1 = rowOf()?.getBoundingClientRect().top;
+  if (r0 != null && r1 != null && Math.abs(r1 - r0) > 1) window.scrollBy(0, r1 - r0);
+  if (ghosts.length) {
+    const rows = document.querySelectorAll('.dx-row');
+    ghosts.forEach((gq, i) => { if (!rows[i]) return; gq.setAttribute('class', 'dx-ghost'); rows[i].insertBefore(gq, rows[i].querySelector('.dx-hits')); });
+    setTimeout(() => document.querySelectorAll('.dx-ghost').forEach(x => x.remove()), 300);
+  }
+  idb.set('settings:' + current.key, { ...settings }).catch(() => {});
 }
 $('s-res').addEventListener('change', e => applySettings({ resolution: Number(e.target.value) }));
 $('s-tf').addEventListener('change', e => applySettings({ tempo_factor: Number(e.target.value) }));
 $('s-meter').addEventListener('change', e => applySettings({ meter: Number(e.target.value) }));
 $('s-ph-').addEventListener('click', () => applySettings({ phase: Math.max(-7, settings.phase - 1) }));
 $('s-ph+').addEventListener('click', () => applySettings({ phase: Math.min(7, settings.phase + 1) }));
-$('s-nudge').addEventListener('change', e => applySettings({ nudge: Math.max(-0.5, Math.min(0.5, Number(e.target.value) / 1000)) }));
+const setNudge = ms => applySettings({ nudge: Math.max(-0.5, Math.min(0.5, Math.round(ms) / 1000)) });
+$('s-nudge').addEventListener('change', e => setNudge(Number(e.target.value)));
+$('s-nudge-').addEventListener('click', () => setNudge(settings.nudge * 1000 - 10));
+$('s-nudge+').addEventListener('click', () => setNudge(settings.nudge * 1000 + 10));
 function download(data, name, type) {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([data], { type })); a.download = name;
   document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 document.querySelectorAll('[data-exp]').forEach(b => b.addEventListener('click', () => {
+  $('exportmenu').open = false;
   if (!current || !player) return;
   const hits = player.hits, a = current.analysis, name = current.title.replace(/[^\w.-]+/g, '_');
   const kind = b.dataset.exp;
@@ -137,10 +443,9 @@ document.querySelectorAll('[data-exp]').forEach(b => b.addEventListener('click',
   else download(musicxml(hits, a, settings, current.title), `${name}.musicxml`, 'application/vnd.recordare.musicxml+xml');
 }));
 $('reset-hits').onclick = async () => {
-  if (!current || !confirm('Discard your edits for this song?')) return;
-  await idb.del(current.key); player?.setHits(current.auto);
+  if (!current || !confirm('Discard all your edits to this song and go back to the automatic transcription?')) return;
+  await idb.del(current.key); player?.setHits(current.auto); $('reset-hits').hidden = true;
 };
-
 // ---- own song: device check, model status, decode, worker pipeline ----
 // rough seconds of processing per audio minute (Apple M-series, Chrome: WebGPU 6, WASM 8 threads 22,
 // 1 thread 100; slower machines take longer, so these are rounded up)
@@ -163,14 +468,13 @@ async function initOwn() {
     cfg.modelBase = abs(cfg.modelBase || 'models/');
     cfg.fileBases = Object.fromEntries(Object.entries(cfg.fileBases || {}).map(([k, v]) => [k, abs(v)]));
     manifest = await mc.loadManifest('models/manifest.json', { modelBase: cfg.modelBase, fileBases: cfg.fileBases || {} });
-  } catch (e) { $('models').textContent = `Models unavailable: ${e.message}`; pf.state = 'error'; }
+  } catch (e) { $('models').textContent = `Model unavailable (${e.message})`; $('mchip').dataset.state = 'error'; pf.state = 'error'; }
   dev = await deviceInfo();
   const iso = isolation({ maxThreads: Math.min(navigator.hardwareConcurrency || 4, 8) });
   dev.threads = iso.threads;
-  const parts = [dev.webgpu ? 'WebGPU available' : 'no WebGPU (CPU only)',
-    iso.isolated ? `WASM ${iso.threads} threads` : `WASM single-threaded (${iso.reason})`];
-  if (phoneLike()) parts.push('this looks like a phone: the demo songs work, processing your own song is meant for a desktop browser');
-  $('dev').textContent = parts.join(' · ');
+  $('dev').textContent = `This browser: ${dev.webgpu ? 'GPU (WebGPU)' : 'CPU only'} · ${iso.isolated ? `${iso.threads} threads` : `single-threaded (${iso.reason})`}`;
+  $('phone-note').hidden = !phoneLike();
+  $('mchip').hidden = phoneLike();
   await showModelStatus();
   schedulePrefetch();
 }
@@ -222,20 +526,22 @@ function renderInfo() {
     if (lastStats.beatTracker) lines.push(`Beat tracker: ${lastStats.beatTracker}; drum transcription: ADTOF Frame_RNN; separation: Demucs htdemucs (two stems)`);
     lines.push(`Last run (${fmtDur(lastStats.duration)} of audio): model ${fmtSec(t.model)} · separate ${fmtSec(t.separate)} · transcribe ${fmtSec(t.transcribe)} · beats ${fmtSec(t.beats)} · total ${fmtSec(lastStats.wallMs)}`);
   }
-  lines.push('Everything runs in this tab; your audio is never uploaded.');
-  $('li-body').textContent = lines.join('\n');
+  $('li-body').replaceChildren(...lines.flatMap(l => { const i = l.indexOf(': '); return [node('dt', l.slice(0, i)), node('dd', l.slice(i + 2))]; }));
 }
 
 function renderModelStatus() {
   const size = mc.formatBytes(pf.total), btn = $('mbtn');
-  const set = (text, label) => { $('models').textContent = text; btn.hidden = !label; if (label) btn.textContent = label; };
-  if (pf.state === 'ready') set(`Model ready (${size}, cached in this browser).`);
-  else if (pf.state === 'downloading') set(`Model: downloading ${Math.floor(100 * pf.done / pf.total)}% of ${size} in the background.`, 'cancel');
-  else if (pf.state === 'cancelled') set(`Model download cancelled: it will download when you start (${size}, once).`, 'download now');
-  else if (pf.state === 'error') set(`Model download failed (${pf.reason}): it will retry when you start (${size}).`, 'retry');
-  else if (pf.state === 'lazy') set(`Model: will download when you start (${size}, once; then cached).${pf.reason ? ` Not downloaded in advance: ${pf.reason}.` : ''}`, 'download now');
-  else set('Model: checking cache…');
-  if (pf.quotaLow) $('models').textContent += ' Warning: the browser reports too little free storage to cache it.';
+  const set = (state, text, label) => {
+    $('models').textContent = text; $('mchip').dataset.state = state;
+    btn.hidden = !label; if (label) btn.textContent = label;
+  };
+  if (pf.state === 'ready') set('ready', `Model ready (${size}, cached in this browser)`, '');
+  else if (pf.state === 'downloading') set('busy', `Downloading model · ${Math.floor(100 * pf.done / pf.total)}% of ${size}`, 'Cancel');
+  else if (pf.state === 'cancelled') set('idle', `Model downloads on first use (${size})`, 'Download now');
+  else if (pf.state === 'error') set('error', `Model download failed (${pf.reason}); it retries when you start`, 'Retry');
+  else if (pf.state === 'lazy') set('idle', `Model downloads on first use (${size})`, 'Download now');
+  else set('busy', 'Checking for the model…');
+  if (pf.quotaLow) $('models').textContent += ' · the browser reports too little free storage to cache it';
   renderInfo();
 }
 
@@ -293,11 +599,11 @@ function schedulePrefetch() {
   if (document.readyState === 'complete') afterLoad(); else window.addEventListener('load', afterLoad, { once: true });
 }
 
-async function pick(file) {
+async function pick(file, { auto = false } = {}) {
   if (!file) return;
   $('picked').hidden = false; $('prog').hidden = true;
   $('pk-name').textContent = file.name;
-  $('pk-info').textContent = 'decoding…';
+  $('pk-info').textContent = 'Reading the file…';
   $('pk-warn').hidden = true; $('go').disabled = true;
   try {
     const bytes = await file.arrayBuffer();
@@ -305,25 +611,37 @@ async function pick(file) {
     // OfflineAudioContext at 44.1 kHz: decodeAudioData resamples to the context rate
     const buf = await new OfflineAudioContext(2, 1, 44100).decodeAudioData(bytes.slice(0));
     picked = { file, buf, hash: await hashP };
+    if (await idb.get(`song:${picked.hash}`)) {   // transcribed before in this browser
+      if (auto) { location.hash = `#song/${picked.hash}`; return; }
+      $('pk-info').replaceChildren(`${fmtDur(buf.duration)} · you transcribed this song before: `, node('a', 'open it', { href: `#song/${picked.hash}` }), ', or transcribe it again.');
+      $('go').disabled = false;
+      return;
+    }
     const min = buf.duration / 60, est = PER_MIN[backendGuess()] * min;
-    $('pk-info').textContent = `${fmtDur(buf.duration)} · ${buf.numberOfChannels === 1 ? 'mono' : 'stereo'} · estimated processing ≈ ${est < 90 ? Math.round(est) + ' s' : Math.round(est / 60) + ' min'} on ${backendLabel(backendGuess(), dev?.threads || 1)}`;
+    $('pk-info').textContent = `${fmtDur(buf.duration)} · ${buf.numberOfChannels === 1 ? 'mono' : 'stereo'} · takes about ${fmtEst(est)} on this device's ${backendGuess() === 'webgpu' ? 'GPU' : 'CPU'}`;
     const warn = [];
     if (buf.duration > 20 * 60) warn.push(`Very long file (${Math.round(min)} min): it needs several GB of memory and will likely crash the tab. Trim it first.`);
     else if (buf.duration > 8 * 60) warn.push(`Long file (${Math.round(min)} min): processing needs about ${(min * 0.15 + 1).toFixed(1)} GB of memory; close other tabs.`);
-    if (phoneLike()) warn.push('This looks like a phone or a small window: processing needs about 1–2 GB of memory and may crash the tab or take very long. The demo songs above work everywhere.');
-    if (backendGuess() === 'wasm1') warn.push('Without WebGPU or threads this runs on one CPU core and is slow.');
+    if (phoneLike()) warn.push('On a phone or a small window this needs 1–2 GB of memory and may crash the tab or take very long. The demos above work everywhere.');
+    if (backendGuess() === 'wasm1') warn.push('This browser can only use one CPU core here, so it will be slow.');
     if (warn.length) { $('pk-warn').textContent = warn.join(' '); $('pk-warn').hidden = false; }
     $('go').disabled = false;
+    if (auto && !phoneLike()) process();
   } catch (e) {
     picked = null;
-    $('pk-info').textContent = `could not decode this file (${e.message || e}). Try MP3, WAV, FLAC, OGG or M4A.`;
+    $('pk-info').textContent = `This file could not be read (${e.message || e}). Try MP3, WAV, FLAC, OGG or M4A.`;
   }
 }
 
-const STAGES = [
-  ['download', 'Model download'], ['init', 'Load model'], ['separate', 'Separate drums (Demucs)'],
-  ['transcribe', 'Transcribe hits (ADTOF)'], ['beats', 'Beats and bar lines'],
+// worker stages, grouped into plain-language steps; weights give one overall progress bar
+const STEPS = [
+  { id: 'model', label: 'Getting the model', stages: ['download', 'init'] },
+  { id: 'separate', label: 'Isolating the drums', stages: ['separate'] },
+  { id: 'transcribe', label: 'Finding the hits', stages: ['transcribe'] },
+  { id: 'beats', label: 'Finding the beat and bar lines', stages: ['beats'] },
 ];
+const WEIGHT = { download: 0.12, init: 0.04, separate: 0.66, transcribe: 0.13, beats: 0.05 };
+const fmtEst = s => s < 90 ? `${Math.max(1, Math.round(s))} s` : `${Math.round(s / 60)} min`;
 
 function getWorker(backend) {
   if (worker && workerBackend === backend) return worker;
@@ -336,46 +654,70 @@ function getWorker(backend) {
 async function process() {
   if (!picked) return;
   const { buf, file, hash } = picked;
-  $('go').disabled = true; $('prog').hidden = false; $('pr-err').hidden = true;
-  const rows = {};
-  $('stages').replaceChildren(...STAGES.map(([id, label]) => {
-    const li = document.createElement('li'); li.dataset.stage = id;
-    li.innerHTML = '<span></span><progress max="1" value="0"></progress><span class="ms"></span>';
-    li.firstChild.textContent = label; rows[id] = li; return li;
+  $('go').disabled = true; $('prog').hidden = false; $('pr-err').hidden = true; $('pr-retry').hidden = true;
+  $('picked').classList.add('busy'); $('mchip').hidden = true; $('pr-cancel').hidden = false;
+  $('drop').inert = true; $('urlform').inert = true; $('pr-step').textContent = '';
+  $('prog').focus({ preventScroll: true });
+  const runId = ++runs;
+  const frac = Object.fromEntries(Object.keys(WEIGHT).map(k => [k, 0]));
+  const items = {}, stepT = {};
+  $('stages').replaceChildren(...STEPS.map(st => {
+    const li = document.createElement('li'); li.dataset.step = st.id;
+    li.innerHTML = '<span class="st-icon" aria-hidden="true"></span><span class="st-label"></span><span class="st-detail"></span>';
+    li.querySelector('.st-label').textContent = st.label; items[st.id] = li; return li;
   }));
+  const stepOf = stage => STEPS.find(st => st.stages.includes(stage));
   const want = q.get('backend') || $('backend').value;
-  $('pr-backend').textContent = want === 'auto' ? 'choosing backend…' : backendLabel(want === 'webgpu' ? 'webgpu' : 'wasm', dev?.threads || 1);
-  const t0 = performance.now();
-  const tick = setInterval(() => { $('pr-elapsed').textContent = `elapsed ${fmtSec(performance.now() - t0)}`; }, 200);
+  $('pr-backend').textContent = want === 'auto' ? '' : want === 'webgpu' ? 'GPU' : 'CPU';
+  const t0 = performance.now(), estTotal = PER_MIN[backendGuess()] * buf.duration / 60;
+  const render = () => {
+    const done = Object.entries(WEIGHT).reduce((x, [k, w]) => x + w * frac[k], 0);
+    $('pr-bar').value = done;
+    $('pr-pct').textContent = `${Math.floor(100 * done)}%`;
+    const el = (performance.now() - t0) / 1000;
+    // remaining time: from the measured rate once there is some progress, from the rough estimate before that
+    const left = done > 0.15 ? el * (1 - done) / done : Math.max(0, estTotal - el);
+    $('pr-elapsed').textContent = `${fmtSec(el * 1000)} elapsed${done < 0.99 ? ` · about ${fmtEst(left)} left` : ''}`;
+  };
+  let active = null;
+  const setActive = (stage) => {
+    const st = stepOf(stage);
+    if (!st || active === st.id) return;
+    for (const s2 of STEPS) { if (s2.id === st.id) break; items[s2.id].className = 'done'; for (const k of s2.stages) frac[k] = 1; }
+    if (active) items[active].classList.remove('active');
+    active = st.id; items[st.id].className = 'active'; stepT[st.id] = performance.now();
+  };
+  const finish = (id, ms) => {
+    const st = STEPS.find(x => x.id === id);
+    items[id].className = 'done'; for (const k of st.stages) frac[k] = 1;
+    if (ms != null) items[id].querySelector('.st-detail').textContent = fmtSec(ms);
+    const next = STEPS[STEPS.indexOf(st) + 1];
+    if (next && items[next.id].className === '') { items[next.id].className = 'active'; active = next.id; }
+  };
+  setActive('download'); render();
+  const tick = setInterval(render, 250);
   if (pf.state === 'downloading') {   // finish the background download instead of starting a second one
-    rows.download.classList.add('active');
-    const upd = (d, t) => { rows.download.querySelector('progress').value = d / t; rows.download.querySelector('.ms').textContent = `${(d / 1e6).toFixed(0)}/${(t / 1e6).toFixed(0)} MB`; };
+    const upd = (d, t) => { frac.download = d / t; items.model.querySelector('.st-detail').textContent = `${(d / 1e6).toFixed(0)} of ${(t / 1e6).toFixed(0)} MB`; };
     upd(pf.done, pf.total); pf.listeners.add(upd);
     await pf.promise; pf.listeners.delete(upd);
   }
   const left = buf.getChannelData(0).slice(), right = (buf.numberOfChannels > 1 ? buf.getChannelData(1) : buf.getChannelData(0)).slice();
   const w = getWorker(want);
-  let stageT = performance.now(), active = null;
-  const setActive = (st) => {
-    if (active === st) return;
-    for (const [id] of STAGES) { if (id === st) break; if (!rows[id].classList.contains('done')) { rows[id].classList.add('done'); rows[id].querySelector('progress').value = 1; } }
-    rows[active]?.classList.remove('active');
-    active = st; rows[st]?.classList.add('active'); stageT = performance.now();
-  };
   try {
     const r = await new Promise((resolve, reject) => {
       w.onmessage = (e) => {
         const m = e.data;
         if (m.type === 'progress') {
           setActive(m.stage);
-          rows[m.stage].querySelector('progress').value = m.frac;
-          const ms = rows[m.stage].querySelector('.ms');
-          if (m.stage === 'download' && m.info?.total) ms.textContent = m.info.source === 'cache' ? 'cached' : m.info.done ? `${(m.info.done / 1e6).toFixed(0)}/${(m.info.total / 1e6).toFixed(0)} MB` : '';
-          else ms.textContent = fmtSec(performance.now() - stageT);
-          if (m.stage === 'init' && m.info?.backend) $('pr-backend').textContent = backendLabel(m.info.backend, m.info.numThreads ?? dev?.threads ?? 1);
+          if (m.stage in frac) frac[m.stage] = Math.max(frac[m.stage], m.frac);
+          const st = stepOf(m.stage), d = st && items[st.id].querySelector('.st-detail');
+          if (m.stage === 'download' && m.info?.total) d.textContent = m.info.source === 'cache' ? 'cached' : m.info.done ? `${(m.info.done / 1e6).toFixed(0)} of ${(m.info.total / 1e6).toFixed(0)} MB` : '';
+          if (m.stage === 'init') { d.textContent = 'loading'; if (m.info?.backend) $('pr-backend').textContent = m.info.backend === 'webgpu' ? 'GPU' : `CPU · ${m.info.numThreads ?? dev?.threads ?? 1} threads`; }
+          if (m.stage === 'download' && m.info?.source === 'cache') frac.download = 1;
         } else if (m.type === 'stage') {
-          if (m.stage === 'model') { for (const id of ['download', 'init']) { rows[id].classList.add('done'); rows[id].querySelector('progress').value = 1; } }
-          else { rows[m.stage].classList.add('done'); rows[m.stage].classList.remove('active'); rows[m.stage].querySelector('.ms').textContent = fmtSec(m.ms); }
+          if (m.stage === 'model') finish('model', m.ms);
+          else { const st = stepOf(m.stage); if (st) finish(st.id, m.ms); }
+          render();
         } else if (m.type === 'error') reject(new Error(m.message));
         else if (m.type === 'result') resolve(m);
       };
@@ -387,50 +729,124 @@ async function process() {
                 memPattern: q.has('mempattern') ? q.get('mempattern') !== '0' : undefined } }, [left.buffer, right.buffer]);
     });
     clearInterval(tick);
+    if (runId !== runs) return;   // cancelled
     // end the worker: frees its WASM heap, the ORT sessions and the GPU device with all its buffers
     // (several GB on WebGPU) instead of holding them while the player is open. Costs ~1 s on the next song.
     if (q.get('keepworker') === null) { worker?.terminate(); worker = null; }
     const total = performance.now() - t0;
-    $('pr-elapsed').textContent = `done in ${fmtSec(total)}`;
+    for (const st of STEPS) if (items[st.id].className !== 'done') finish(st.id);
+    render();
+    $('pr-step').textContent = 'Done.'; $('pr-elapsed').textContent = `in ${fmtSec(total)}`; $('pr-cancel').hidden = true;
     const toBuf = ([L, R]) => { const b = new AudioBuffer({ numberOfChannels: 2, length: L.length, sampleRate: 44100 }); b.copyToChannel(L, 0); b.copyToChannel(R, 1); return b; };
     const stats = { backend: r.backend, numThreads: r.numThreads, isolated: r.isolated, timings: r.timings, wallMs: Math.round(total), duration: buf.duration, hits: r.hits.length, cacheSource: r.cacheSource };
     window.lastRun = { ...stats, hitsList: r.hits, analysis: r.analysis };
     lastStats = { ...stats, beatTracker: r.analysis.beat_tracker }; renderInfo();
     console.log('drumextract run', stats);
-    local = {
-      key: `edits:file:${hash}`, title: file.name.replace(/\.[^.]+$/, ''),
-      info: `${fmtDur(buf.duration)} · processed in this browser on ${backendLabel(r.backend, r.numThreads)} in ${fmtSec(total)} · ${r.hits.length} hits · ${beatLabel(r.analysis.beat_tracker)}`,
-      stems: { drums: toBuf(r.drums), no_drums: toBuf(r.no_drums), mix: buf }, auto: r.hits, grids: r.grids, analysis: r.analysis,
+    const meta = {
+      hash, title: file.name.replace(/\.[^.]+$/, ''), duration: buf.duration, created: Date.now(), bpm: r.analysis.bpm,
+      badge: `· processed on this device in ${fmtSec(total)}`,
+      about: [['Drum transcription', 'ADTOF Frame_RNN, in the browser'], ['Separation', 'Demucs htdemucs (two stems), in the browser'],
+              ['Processing', `${backendLabel(r.backend, r.numThreads)}, ${fmtSec(total)} for ${fmtDur(buf.duration)} of audio`]],
+      hits: r.hits, grids: r.grids, analysis: r.analysis, preview: previewOf(r.hits, r.grids?.['16']?.cells || []),
     };
-    $('go').disabled = false;
+    local = specOf(meta, { drums: toBuf(r.drums), no_drums: toBuf(r.no_drums), mix: buf });
+    // keep it in this browser: the original file, and the stems as 16-bit PCM (about 21 MB per stem-minute)
+    const drums16 = toInt16(r.drums), back16 = toInt16(r.no_drums);
+    meta.mb = (drums16.byteLength + back16.byteLength + file.size) / 1e6;
+    saveSong(meta, { mix: await file.arrayBuffer(), type: file.type, drums: drums16, no_drums: back16 });
+    finishRun();
     showModelStatus();
-    location.hash = '#mine';
+    location.hash = `#song/${hash}`;
   } catch (e) {
     clearInterval(tick);
     console.error(e);
-    $('pr-err').textContent = `Processing failed: ${String(e.message || e).split('\n')[0]}${want !== 'wasm' ? ' — try Backend: WASM.' : ''}`;
-    $('pr-err').hidden = false; $('go').disabled = false;
+    if (runId !== runs) return;   // cancelled
+    if (active) items[active].className = 'failed';
+    $('pr-step').textContent = 'Something went wrong:';
+    $('pr-err').textContent = String(e.message || e).split('\n')[0];
+    $('pr-err').hidden = false;
+    finishRun();
+    $('pr-retry').hidden = want === 'wasm';
     worker?.terminate(); worker = null;
   }
 }
+$('pr-retry').addEventListener('click', () => { $('backend').value = 'wasm'; renderInfo(); process(); });
+let runs = 0;
+function finishRun() {
+  $('go').disabled = false; $('picked').classList.remove('busy'); $('pr-cancel').hidden = true;
+  $('drop').inert = false; $('urlform').inert = false; $('mchip').hidden = phoneLike();
+}
+// Cancel: end the worker (and with it the run); the file stays picked
+const cancelRun = () => {
+  runs++;
+  worker?.terminate(); worker = null;
+  $('prog').hidden = true;
+  finishRun();
+};
+$('pr-cancel').addEventListener('click', () => { cancelRun(); $('go').focus(); });
 
 $('file').addEventListener('change', e => pick(e.target.files[0]));
 const drop = $('drop');
-drop.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('file').click(); } });
-for (const ev of ['dragenter', 'dragover']) drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add('over'); });
-for (const ev of ['dragleave', 'drop']) drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove('over'); });
-drop.addEventListener('drop', e => pick(e.dataTransfer.files[0]));
+$('choose').addEventListener('click', () => $('file').click());
+for (const ev of ['dragenter', 'dragover']) drop.addEventListener(ev, () => drop.classList.add('over'));
+for (const ev of ['dragleave', 'drop']) drop.addEventListener(ev, () => drop.classList.remove('over'));
+
+// a new song from anywhere: dropped on the page (any view) or Open file… in the song switcher. A song that is playing
+// stops, a run in progress is cancelled, and the new file is processed on its own (on a desktop).
+function loadFile(file) {
+  if (!file) return;
+  player?.engine.pause();
+  if ($('picked').classList.contains('busy')) cancelRun();
+  if (document.body.dataset.view !== 'home') location.hash = '#own';
+  else $('own').scrollIntoView({ block: 'start' });
+  pick(file, { auto: true });
+}
+const hasFiles = e => [...(e.dataTransfer?.types || [])].includes('Files');
+let dragDepth = 0;
+const veil = on => { $('dropveil').hidden = !on; if (!on) dragDepth = 0; };
+window.addEventListener('dragenter', e => { if (!hasFiles(e)) return; e.preventDefault(); dragDepth++; veil(true); });
+window.addEventListener('dragover', e => { if (!hasFiles(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; });
+window.addEventListener('dragleave', e => { if (!hasFiles(e)) return; if (--dragDepth <= 0 || !e.relatedTarget) veil(false); });
+window.addEventListener('drop', e => { if (!hasFiles(e)) return; e.preventDefault(); veil(false); loadFile(e.dataTransfer.files[0]); });
+window.addEventListener('dragend', () => veil(false));
+$('menu-open').addEventListener('click', () => { $('songmenu').open = false; $('menu-file').click(); });
+$('menu-file').addEventListener('change', e => { loadFile(e.target.files[0]); e.target.value = ''; });
 $('go').addEventListener('click', process);
 $('backend').addEventListener('change', () => { renderInfo(); if (picked) pick(picked.file); });
+
+// ---- open a song from a link: the field, or ?url=<audio url> in the address (processes on its own on a desktop) ----
+const URL_FAIL = "Couldn't load that link. Download the file and drop it here instead.";
+async function loadUrl(u, { auto = false } = {}) {
+  $('url-msg').textContent = '';
+  let url;
+  try { url = new URL(u); if (!/^https?:$/.test(url.protocol)) throw new Error(); } catch (e) { $('url-msg').textContent = 'That is not a web address (it should start with https://).'; return; }
+  $('url-go').disabled = true; $('url-msg').textContent = 'Loading…';
+  try {
+    const r = await fetch(url.href, { mode: 'cors' });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const blob = await r.blob();
+    const name = decodeURIComponent(url.pathname.split('/').pop() || 'song') || 'song';
+    $('url-msg').textContent = '';
+    await pick(new File([blob], name, { type: blob.type }), { auto });
+    $('own').scrollIntoView({ block: 'start' });
+  } catch (e) {
+    console.warn('link', e);
+    $('url-msg').textContent = URL_FAIL;
+  } finally { $('url-go').disabled = false; }
+}
+$('urlform').addEventListener('submit', e => { e.preventDefault(); if ($('url').value.trim()) loadUrl($('url').value.trim()); });
 
 async function route() {
   if (player) { player.destroy(); player = null; }
   document.body.dataset.ready = '';
   const m = location.hash.match(/^#demo\/([\w-]+)/);
   if (m) return openDemo(m[1]);
-  if (location.hash === '#mine') { if (local) return openSong(local); location.hash = ''; return; }
+  const s = location.hash.match(/^#song\/([0-9a-f]+)/);
+  if (s) return openOwn(s[1]);
   return home();
 }
 window.addEventListener('hashchange', route);
 route();
-initOwn();
+initOwn().then(() => {
+  if (q.get('url')) { $('url').value = q.get('url'); loadUrl(q.get('url'), { auto: true }); }
+});

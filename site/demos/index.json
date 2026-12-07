@@ -12,7 +12,12 @@
   "beats": "beat_this final0",
   "bpm": 111.11,
   "hits": 990,
-  "bytes": 6857218
+  "bytes": 6857218,
+  "tags": [
+   "Rock",
+   "8th-note hats"
+  ],
+  "blurb": "Straight-eighth rock: hi-hat eighths, snare on 2 and 4, kick pushing the and of 2."
  },
  {
   "slug": "c-funk",
@@ -27,7 +32,12 @@
   "beats": "beat_this final0",
   "bpm": 115.38,
   "hits": 1316,
-  "bytes": 7241023
+  "bytes": 7241023,
+  "tags": [
+   "Funk",
+   "16th notes"
+  ],
+  "blurb": "Four-on-the-floor kick under a busy sixteenth-note pattern on toms and hi-hat."
  },
  {
   "slug": "surf-shimmy",
@@ -42,6 +52,11 @@
   "beats": "beat_this final0",
   "bpm": 166.67,
   "hits": 839,
-  "bytes": 4514522
+  "bytes": 4514522,
+  "tags": [
+   "Surf",
+   "Ride cymbal"
+  ],
+  "blurb": "Fast surf beat riding eighths on the cymbal, snare jumping on the off-beats."
  }
 ]

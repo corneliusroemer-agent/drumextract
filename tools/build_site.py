@@ -1,8 +1,9 @@
 """Assemble the static GitHub Pages site: site/ + shared player code -> docs/.
 
     .venv/bin/python tools/build_site.py          # then: cd docs && python -m http.server 8766 --bind 127.0.0.1
+    .venv/bin/python tools/build_site.py --out tmp/build   # a local build elsewhere (previews, tests), docs/ untouched
 
-docs/ is generated: edit site/ (and drumextract/static/player.js, app.css, which the app shares) instead.
+docs/ is generated: edit site/ (and drumextract/static/player.js, app.css, vendor/, which the app shares) instead.
 
 Binary inputs that are not in site/ (both untracked, under webwork/ by default):
   DRUMEXTRACT_MODELS   dir with htdemucs_2s_w16.onnx + adtof_frame_rnn.onnx -> docs/models/ (+ manifest.json)
@@ -13,10 +14,13 @@ import json
 import os
 import re
 import shutil
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SITE, DOCS, APP = ROOT / "site", ROOT / "docs", ROOT / "drumextract/static"
+if "--out" in sys.argv:
+    DOCS = Path(sys.argv[sys.argv.index("--out") + 1]).resolve()
 SHARED = ["player.js", "app.css"]   # one copy of the player for both front ends
 MODELS = Path(os.environ.get("DRUMEXTRACT_MODELS", ROOT / "webwork/models"))
 ORT = Path(os.environ.get("DRUMEXTRACT_ORT", ROOT / "webwork/npm/node_modules/onnxruntime-web/dist"))
@@ -79,12 +83,13 @@ def main():
     shutil.copytree(SITE, DOCS, ignore=shutil.ignore_patterns("*.tmp", "__pycache__"), dirs_exist_ok=True)
     for name in SHARED:
         shutil.copy2(APP / name, DOCS / name)
+    shutil.copytree(APP / "vendor", DOCS / "vendor", dirs_exist_ok=True)   # vendored code the player loads (time-stretcher)
     copy_binaries()
     v = version_assets()
     (DOCS / ".nojekyll").write_text("")   # serve files as-is (no Jekyll processing)
     total = sum(p.stat().st_size for p in DOCS.rglob("*") if p.is_file())
     big = [(p.relative_to(DOCS), p.stat().st_size) for p in DOCS.rglob("*") if p.is_file() and p.stat().st_size > 50e6]
-    print(f"docs/: {sum(1 for _ in DOCS.rglob('*'))} entries, {total / 1e6:.1f} MB, asset version {v}")
+    print(f"{DOCS}: {sum(1 for _ in DOCS.rglob('*'))} entries, {total / 1e6:.1f} MB, asset version {v}")
     for p, s in big:
         print(f"  WARNING {p} is {s / 1e6:.0f} MB (GitHub warns at 50 MB, rejects > 100 MB)")
 
