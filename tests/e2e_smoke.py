@@ -19,7 +19,7 @@ def check(name, cond, info=""):
     print(("PASS" if cond else "FAIL"), name, info)
 
 with sync_playwright() as pw:
-    b = pw.chromium.launch(args=["--autoplay-policy=no-user-gesture-required"],
+    b = pw.chromium.launch(args=["--autoplay-policy=no-user-gesture-required", "--mute-audio"],
                            env={**os.environ, "LD_LIBRARY_PATH": LIBS})
     pg = b.new_page(viewport={"width": 1400, "height": 900})
     errors = []
@@ -44,13 +44,13 @@ with sync_playwright() as pw:
     g0 = gains()
     check("default mix: drums 0 dB, rest -18 dB, original muted", abs(g0["drums"] - 1) < 1e-3 and abs(g0["no_drums"] - 0.1259) < 2e-3 and g0["mix"] == 0, str(g0))
     xg = lambda: pg.evaluate("[+player.xfGain.drums.gain.value.toFixed(3), +player.xfGain.synth.gain.value.toFixed(3)]")
-    check("A/B starts on the drum stem", xg() == [1, 0] and "Drum stem" in pg.text_content(".dx-hearing"), f"{xg()} {pg.text_content('.dx-hearing')}")
+    check("A/B starts on the drum stem", xg() == [1, 0] and "real drums" in pg.text_content(".dx-hearing"), f"{xg()} {pg.text_content('.dx-hearing')}")
     pg.evaluate("window._src = player.engine.tracks.get('drums').src")
     p0 = pg.evaluate("player.engine.audiblePosition()")
-    pg.click(".dx-ab"); time.sleep(0.1)
+    pg.evaluate("player.flipAB()"); time.sleep(0.1)
     p1 = pg.evaluate("player.engine.audiblePosition()")
-    check("A/B button flips to the transcription without restarting sources",
-          xg() == [0, 1] and "Transcription" in pg.text_content(".dx-hearing") and pg.evaluate("player.engine.tracks.get('drums').src === window._src") and 0 < p1 - p0 < 0.6,
+    check("A/B flips to the transcription without restarting sources",
+          xg() == [0, 1] and "transcription" in pg.text_content(".dx-hearing") and pg.evaluate("player.engine.tracks.get('drums').src === window._src") and 0 < p1 - p0 < 0.6,
           f"{xg()} {pg.text_content('.dx-hearing')} pos {p0:.2f}->{p1:.2f}")
     pg.screenshot(path=str(shots / "04-ab-transcription.png"))
     pg.click("#job-title"); pg.keyboard.press("t"); time.sleep(0.1)
@@ -60,10 +60,10 @@ with sync_playwright() as pw:
     pg.fill(".dx-vol-drumsgroup", "-6"); pg.dispatch_event(".dx-vol-drumsgroup", "input"); time.sleep(0.1)
     check("Drums volume scales stem and transcription together", all(abs(x - 0.354) < 0.01 for x in xg()), str(xg()))
     pg.fill(".dx-vol-drumsgroup", "0"); pg.dispatch_event(".dx-vol-drumsgroup", "input")
-    pg.click(".dx-ab"); time.sleep(0.1)
+    pg.evaluate("player.flipAB()"); time.sleep(0.1)
     check("A/B from the centre snaps to an end", xg() in ([1, 0], [0, 1]), str(xg()))
     if xg() != [1, 0]:
-        pg.click(".dx-ab")
+        pg.click(".dx-seg-a")
     check("drum stem and transcription have no separate volume sliders", pg.locator(".dx-vol-drums, .dx-vol-synth").count() == 0)
     pg.click(".dx-mute-mix")
     pg.wait_for_function("player.engine.tracks.get('mix').buffer !== null", timeout=30000)

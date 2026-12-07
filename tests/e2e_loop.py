@@ -34,7 +34,7 @@ def wraps(log, a):
     return out
 
 with sync_playwright() as pw:
-    b = pw.chromium.launch(args=["--autoplay-policy=no-user-gesture-required"])
+    b = pw.chromium.launch(args=["--autoplay-policy=no-user-gesture-required", "--mute-audio"])
     ctx = b.new_context(viewport={"width": 1400, "height": 900})
     ctx.add_init_script(INSTRUMENT)
     pg = ctx.new_page()

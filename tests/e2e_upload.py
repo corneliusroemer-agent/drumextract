@@ -17,7 +17,7 @@ def check(name, cond, info=""):
     print(("PASS" if cond else "FAIL"), name, info)
 
 with sync_playwright() as pw:
-    b = pw.chromium.launch(args=["--autoplay-policy=no-user-gesture-required"], env={**os.environ, "LD_LIBRARY_PATH": LIBS})
+    b = pw.chromium.launch(args=["--autoplay-policy=no-user-gesture-required", "--mute-audio"], env={**os.environ, "LD_LIBRARY_PATH": LIBS})
     pg = b.new_page(viewport={"width": 1400, "height": 900})
     errors = []
     pg.on("pageerror", lambda e: errors.append(str(e)))

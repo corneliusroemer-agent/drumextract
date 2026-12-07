@@ -462,6 +462,8 @@ export class Score {
       this._ro.observe(container);
     }
   }
+  // displayed bar number: the first complete bar is 1; a pickup before it has none
+  barLabel(bar) { return bar < (this.bar1 ?? 0) ? '' : String(bar - (this.bar1 ?? 0) + 1); }
   _width() { return Math.max(200, this.container.clientWidth - 4); }
   destroy() { this._ro?.disconnect(); }
   setWaveform(w) { this.waveform = w; this.render(); }
@@ -501,6 +503,8 @@ export class Score {
     // usually cut by the song's start/end: they keep the cell width of a complete bar instead of
     // stretching their few cells over the whole bar (lead-in before the first beat, the tail).
     const subs = this.cells.reduce((m, c) => Math.max(m, c.sub + 1), 1);
+    const full = bars.find(cs => this.cells[cs[0]].beat === 0 && this.cells[cs[0]].sub === 0);
+    this.bar1 = full ? this.cells[full[0]].bar : this.cells[0].bar;
     const counts = new Map();
     for (const cs of bars.slice(1, -1)) counts.set(cs.length, (counts.get(cs.length) || 0) + 1);
     const nominal = counts.size ? [...counts].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0][0] : 4 * subs;
@@ -548,7 +552,7 @@ export class Score {
         el(svg, 'circle', { cx: 6, cy: yc, r: 3.5, class: `dx-dot dx-dot-${lane}` });
         el(svg, 'text', { x: 14, y: yc + 4, class: 'dx-lane' }, longNames ? LANE_NAMES[lane] : lane);
       });
-      rowBars.forEach((cellsOfBar, j) => el(svg, 'text', { x: this.labelW + j * barW + 3, y: 11, class: 'dx-barno' }, String(this.cells[cellsOfBar[0]].bar + 1)));
+      rowBars.forEach((cellsOfBar, j) => el(svg, 'text', { x: this.labelW + j * barW + 3, y: 11, class: 'dx-barno' }, this.barLabel(this.cells[cellsOfBar[0]].bar)));
       // waveform under the grid, on the same time->x mapping as the cells
       const wave = el(svg, 'path', { class: 'dx-wave' });
       const hitsG = el(svg, 'g', { class: 'dx-hits' });
@@ -750,16 +754,22 @@ export class Score {
     return i;
   }
   _scrollTo(svg) {
-    // SVG elements have no offsetTop; measure against the scroll container instead
-    const c = this.container, top = svg.getBoundingClientRect().top - c.getBoundingClientRect().top + c.scrollTop;
-    if (top < c.scrollTop || top + svg.clientHeight > c.scrollTop + c.clientHeight) c.scrollTop = Math.max(0, top - 8);
+    const c = this.container;
+    if (c.scrollHeight > c.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(c).overflowY)) {
+      // SVG elements have no offsetTop; measure against the scroll container instead
+      const top = svg.getBoundingClientRect().top - c.getBoundingClientRect().top + c.scrollTop;
+      if (top < c.scrollTop || top + svg.clientHeight > c.scrollTop + c.clientHeight) c.scrollTop = Math.max(0, top - 8);
+      return;
+    }
+    const [insetTop, insetBottom] = this.scrollInsets?.() || [0, 0], r = svg.getBoundingClientRect();
+    if (r.top < insetTop || r.bottom > innerHeight - insetBottom) window.scrollBy({ top: r.top - insetTop - 12, behavior: 'smooth' });
   }
 }
 
 // ---------------------------------------------------------------- createPlayer
 const TRACKS = [
-  { id: 'drums', label: 'Drum stem', db: 0, muted: false },
-  { id: 'no_drums', label: 'Rest of song', db: -18, muted: false },
+  { id: 'drums', label: 'Real drums', db: 0, muted: false },
+  { id: 'no_drums', label: 'Backing', sub: 'song minus drums', db: -18, muted: false },
   { id: 'mix', label: 'Original', db: 0, muted: true, lazy: true },
   { id: 'synth', label: 'Transcription', db: -6, muted: false },
 ];
@@ -812,13 +822,15 @@ export async function createPlayer(root, opts) {
   speedVal.addEventListener('pointerup', e => {
     if (e.timeStamp - lastUp < 400) { setSpeed(1); lastUp = 0; } else lastUp = e.timeStamp;
   });
-  const follow = h('input', { type: 'checkbox', class: 'dx-follow', checked: '' });
+  const follow = h('button', { type: 'button', class: 'dx-follow', 'aria-pressed': 'true', title: 'Scroll the score with the music' }, 'Auto-scroll');
   const loopBtn = h('button', { type: 'button', class: 'dx-loop', 'aria-pressed': 'false',
     title: 'Loop the song, or the bars you select: drag across the bar numbers (shift-click extends; long-press and drag on touch). L toggles, Esc clears the bars.' }, 'Loop');
   const mixer = h('div', { class: 'dx-mixer' });
   const scoreBox = h('div', { class: 'dx-scorebox' });
-  root.append(h('div', { class: 'dx-transport' }, playBtn, posLabel, seekBar,
-                h('span', { class: 'dx-opts' }, h('label', { class: 'dx-speedbox' }, h('span', { class: 'dx-speedlbl' }, 'Speed'), speed, speedVal), loopBtn, h('label', {}, follow, ' Follow'), status)), mixer, scoreBox);
+  const transport = h('div', { class: 'dx-transport' }, playBtn, posLabel, seekBar,
+    h('span', { class: 'dx-opts' }, h('label', { class: 'dx-speedbox' }, h('span', { class: 'dx-speedlbl' }, 'Speed'), speed, speedVal), loopBtn, follow, status));
+  const abBox = h('div', { class: 'dx-abbox' });
+  root.append(transport, h('div', { class: 'dx-listen' }, abBox, mixer), ...(opts.beforeScore ? [opts.beforeScore] : []), scoreBox);
 
   // save: debounced POST of the full hit list (the server owns exports)
   let saveTimer = null;
@@ -839,7 +851,13 @@ export async function createPlayer(root, opts) {
     onSeek: t => engine.seek(t),
     onEdit: (hs) => { hits = hs; synth.setHits(hits); status.textContent = 'editing...'; save(); },
   });
-  follow.addEventListener('change', () => { score.follow = follow.checked; });
+  follow.addEventListener('click', () => { score.follow = !score.follow; follow.setAttribute('aria-pressed', String(score.follow)); });
+  // follow-scroll keeps the current row clear of a sticky (top) or fixed (bottom) transport bar
+  score.scrollInsets = () => {
+    const cs = getComputedStyle(transport), r = transport.getBoundingClientRect();
+    if (cs.position === 'fixed') return [0, r.height];
+    return cs.position === 'sticky' ? [r.height + (parseFloat(cs.top) || 0), 0] : [0, 0];
+  };
 
   // loop: the whole song, or the bar range selected in the score (selecting one turns looping on)
   let loopOn = false, loopRange = null;
@@ -847,7 +865,8 @@ export async function createPlayer(root, opts) {
     engine.setLoop(loopOn ? (loopRange || { a: 0, b: engine.duration }) : null);
     loopBtn.setAttribute('aria-pressed', String(loopOn));
     const r = loopRange?.bars;
-    loopBtn.textContent = !loopOn ? 'Loop' : r ? `Loop ${r[0] + 1}${r[1] > r[0] ? `–${r[1] + 1}` : ''}` : 'Loop all';
+    const bl = b => score.barLabel(b) || 'pickup';
+    loopBtn.textContent = !loopOn ? 'Loop' : r ? `Loop ${bl(r[0])}${r[1] > r[0] ? `–${bl(r[1])}` : ''}` : 'Loop all';
     root.dataset.loop = loopOn ? 'on' : 'off';
   };
   const setLoopOn = on => { loopOn = on; applyLoop(); };
@@ -863,39 +882,29 @@ export async function createPlayer(root, opts) {
   };
   root.dataset.loop = 'off';
 
-  const drumsCard = h('div', { class: 'dx-track dx-drums' });   // drum stem + transcription: one shared card
-  mixer.append(drumsCard);
-  for (const t of tracks) {
-    if (t.id === 'drums' || t.id === 'synth') continue;
-    const vol = h('input', { type: 'range', min: -40, max: 6, step: 1, value: t.db, class: `dx-vol dx-vol-${t.id}` });
-    const mute = h('input', { type: 'checkbox', class: `dx-mute dx-mute-${t.id}` });
-    mute.checked = t.muted;
-    const val = h('span', { class: 'dx-db' }, `${t.db} dB`);
-    vol.addEventListener('input', () => { engine.setVolume(t.id, Number(vol.value)); val.textContent = `${vol.value} dB`; });
-    mute.addEventListener('change', () => {
-      engine.setMute(t.id, mute.checked);
-      if (!mute.checked && t.lazy && opts.stems[t.id]) engine.load([stemSrc(t.id)]);  // fetch on first unmute
-    });
-    mixer.append(h('div', { class: 'dx-track' }, h('span', { class: 'dx-name' }, t.label), h('label', {}, mute, ' mute'), vol, val));
-  }
-
-  // load: eager stems first, lazy ones (original mix) only when unmuted
+  // load: eager stems first, lazy ones (original mix) only when compared
   const synthDef = tracks.find(t => t.id === 'synth');
   for (const t of tracks) if (t.id !== 'synth') engine.addBus(t.id, t.db, t.muted);
   const synth = new Synth(engine, { db: synthDef?.db ?? -6, muted: synthDef?.muted ?? false });
 
   // A/B crossfade between drum stem and transcription: an extra GainNode after each track's own
   // volume/mute gain, so sources keep running (no gap, no restart) and sync is untouched.
+  // Everything except the original mix then goes through one `stems` bus, so "Compare with original"
+  // can swap the processed tracks for the original without touching their levels.
+  const stemsBus = new GainNode(engine.ctx, { gain: 1 });
+  stemsBus.connect(engine.master);
   const xf = {};
   for (const id of ['drums', 'synth']) {
     const t = engine.tracks.get(id);
     xf[id] = new GainNode(engine.ctx, { gain: id === 'drums' ? 1 : 0 });
-    t.gain.disconnect(); t.gain.connect(xf[id]); xf[id].connect(engine.master);
+    t.gain.disconnect(); t.gain.connect(xf[id]); xf[id].connect(stemsBus);
   }
+  for (const t of engine.tracks.values()) if (t.id !== 'drums' && t.id !== 'synth' && t.id !== 'mix') { t.gain.disconnect(); t.gain.connect(stemsBus); }
   let xfPos = 0;   // 0 = drum stem only, 1 = transcription only
-  const xfSlider = h('input', { type: 'range', min: 0, max: 1, step: 0.01, value: 0, class: 'dx-xfade', 'aria-label': 'Crossfade drum stem to transcription' });
-  const abBtn = h('button', { class: 'dx-ab', title: 'Flip between drum stem and transcription (T)' }, 'A/B');
-  const hearing = h('span', { class: 'dx-hearing' });
+  const xfSlider = h('input', { type: 'range', min: 0, max: 1, step: 0.01, value: 0, class: 'dx-xfade', 'aria-label': 'Blend between the real drums and the transcription' });
+  const segA = h('button', { type: 'button', class: 'dx-seg-a', 'aria-pressed': 'true' }, 'Real drums');
+  const segB = h('button', { type: 'button', class: 'dx-seg-b', 'aria-pressed': 'false' }, 'Transcription');
+  const hearing = h('span', { class: 'dx-hearing', 'aria-live': 'polite' });
   let drumsDb = 0;  // overall Drums volume, scales stem and transcription together
   const drumsVol = h('input', { type: 'range', min: -40, max: 6, step: 1, value: 0, class: 'dx-vol dx-vol-drumsgroup', 'aria-label': 'Drums volume' });
   const drumsVal = h('span', { class: 'dx-db' }, '0 dB');
@@ -906,19 +915,53 @@ export async function createPlayer(root, opts) {
       const p = xf[id].gain; p.cancelScheduledValues(now); p.setValueAtTime(p.value, now); p.linearRampToValueAtTime(g < 1e-4 ? 0 : g, now + ramp);
     }
     xfSlider.value = xfPos; paint(xfSlider);
-    const who = xfPos <= 0.02 ? 'Drum stem' : xfPos >= 0.98 ? 'Transcription' : `mix ${Math.round(100 * a * a)}% stem / ${Math.round(100 * b * b)}% transcription`;
-    hearing.textContent = `Hearing: ${who}`;
-    hearing.dataset.side = xfPos <= 0.02 ? 'A' : xfPos >= 0.98 ? 'B' : 'mix';
-    root.dataset.ab = hearing.dataset.side;
+    const side = xfPos <= 0.02 ? 'A' : xfPos >= 0.98 ? 'B' : 'mix';
+    hearing.textContent = side === 'A' ? 'Hearing the real drums' : side === 'B' ? 'Hearing the transcription'
+      : `${Math.round(100 * a * a)}% real · ${Math.round(100 * b * b)}% transcription`;
+    hearing.dataset.side = side;
+    segA.setAttribute('aria-pressed', String(side === 'A')); segB.setAttribute('aria-pressed', String(side === 'B'));
+    root.dataset.ab = side;
   };
   const flipAB = () => setXfade(xfPos < 0.5 ? 1 : 0);
   xfSlider.addEventListener('input', () => setXfade(xfSlider.value, 0.02));
-  abBtn.addEventListener('click', flipAB);
+  segA.addEventListener('click', () => setXfade(0));
+  segB.addEventListener('click', () => setXfade(1));
   drumsVol.addEventListener('input', () => { drumsDb = Number(drumsVol.value); drumsVal.textContent = `${drumsDb} dB`; setXfade(xfPos, 0.02); });
-  drumsCard.append(
-    h('div', { class: 'dx-drumsrow' }, h('span', { class: 'dx-name' }, 'Drums'), drumsVol, drumsVal, abBtn, hearing),
-    h('div', { class: 'dx-drumsrow' }, h('span', { class: 'dx-abl dx-abl-a' }, 'A: Drum stem'), xfSlider,
-      h('span', { class: 'dx-abl dx-abl-b' }, 'B: Transcription'), h('small', { class: 'dx-abhint' }, 'T = flip')));
+  abBox.append(
+    h('div', { class: 'dx-abtop' }, h('div', { class: 'dx-seg', role: 'group', 'aria-label': 'What you hear' }, segA, segB),
+      h('span', { class: 'dx-abhint' }, h('kbd', {}, 'T'), ' swaps')),
+    h('div', { class: 'dx-blend' }, h('span', { class: 'dx-blendlbl' }, 'Blend'), xfSlider), hearing);
+
+  // mixer: drums (stem and transcription together), backing track, and the original for comparison
+  const row = (name, sub, ...kids) => h('div', { class: 'dx-mrow' }, h('span', { class: 'dx-name' }, name, ...(sub ? [h('small', {}, sub)] : [])), ...kids);
+  mixer.append(row('Drums', '', h('span', { class: 'dx-mute-sp' }), drumsVol, drumsVal));
+  for (const t of tracks) {
+    if (t.id === 'drums' || t.id === 'synth' || t.id === 'mix') continue;
+    const vol = h('input', { type: 'range', min: -40, max: 6, step: 1, value: t.db, class: `dx-vol dx-vol-${t.id}`, 'aria-label': `${t.label} volume` });
+    const mute = h('button', { type: 'button', class: `dx-mute dx-mute-${t.id}`, 'aria-pressed': String(!!t.muted), title: 'Mute', 'aria-label': `Mute ${t.label}` }, 'M');
+    const val = h('span', { class: 'dx-db' }, `${t.db} dB`);
+    const r = row(t.label, t.sub || '', mute, vol, val);
+    vol.addEventListener('input', () => { engine.setVolume(t.id, Number(vol.value)); val.textContent = `${vol.value} dB`; });
+    mute.addEventListener('click', () => {
+      const m = mute.getAttribute('aria-pressed') !== 'true';
+      mute.setAttribute('aria-pressed', String(m)); r.classList.toggle('muted', m); engine.setMute(t.id, m);
+    });
+    r.classList.toggle('muted', !!t.muted);
+    mixer.append(r);
+  }
+  const mixDef = tracks.find(t => t.id === 'mix');
+  let comparing = false;
+  const compare = h('button', { type: 'button', class: 'dx-compare dx-mute-mix', role: 'switch', 'aria-checked': 'false',
+    title: 'Hear the untouched original recording instead of the separated tracks' }, h('span', { class: 'dx-switch' }), 'Compare with original');
+  const setCompare = on => {
+    comparing = on;
+    compare.setAttribute('aria-checked', String(on)); root.dataset.compare = on ? 'on' : 'off';
+    engine.setMute('mix', !on);
+    const now = engine.ctx.currentTime, g = stemsBus.gain;
+    g.cancelScheduledValues(now); g.setValueAtTime(g.value, now); g.linearRampToValueAtTime(on ? 0 : 1, now + 0.01);
+    if (on && mixDef?.lazy && opts.stems.mix) engine.load([stemSrc('mix')]);   // fetch on first use
+  };
+  if (mixDef && opts.stems.mix) { compare.addEventListener('click', () => setCompare(!comparing)); mixer.append(h('div', { class: 'dx-mrow dx-comparerow' }, compare)); }
   setXfade(0);
   const eager = tracks.filter(t => t.id !== 'synth' && opts.stems[t.id] && !(t.lazy && t.muted));
   status.textContent = 'loading audio...';
@@ -964,7 +1007,7 @@ export async function createPlayer(root, opts) {
   document.addEventListener('keydown', onKey);
 
   return {
-    engine, synth, score, waveform, loadMs, setXfade, flipAB, setSpeed, get speed() { return wantRate; }, get xfade() { return xfPos; }, xfGain: xf, get drumsDb() { return drumsDb; },
+    engine, synth, score, waveform, loadMs, setXfade, flipAB, setCompare, setSpeed, get speed() { return wantRate; }, get xfade() { return xfPos; }, xfGain: xf, get drumsDb() { return drumsDb; },
     get hits() { return hits; },
     setGrid(cells) { score.setGrid(cells); score.setHits(hits); if (loopRange) { loopRange = score.loopRange(); applyLoop(); } },   // settings change: audio untouched
     setLoop(on) { setLoopOn(on); }, setLoopBars(bars) { score.setLoopBars(bars, true); }, get loop() { return engine.loop; },

@@ -13,7 +13,7 @@ from playwright.sync_api import sync_playwright
 
 URL, LOG = sys.argv[1].rstrip("/") + "/", Path(sys.argv[2])
 OUT = Path("tmp/screenshots/prefetch"); OUT.mkdir(parents=True, exist_ok=True)
-ARGS = ["--enable-unsafe-webgpu", "--enable-features=WebGPU"]
+ARGS = ["--enable-unsafe-webgpu", "--enable-features=WebGPU", "--mute-audio"]
 results = {}
 
 

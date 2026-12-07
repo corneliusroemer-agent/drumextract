@@ -16,7 +16,7 @@ def check(name, cond, info=""):
     print(("PASS" if cond else "FAIL"), name, info)
 
 with sync_playwright() as pw:
-    b = pw.chromium.launch(args=["--autoplay-policy=no-user-gesture-required"], env={**os.environ, "LD_LIBRARY_PATH": LIBS})
+    b = pw.chromium.launch(args=["--autoplay-policy=no-user-gesture-required", "--mute-audio"], env={**os.environ, "LD_LIBRARY_PATH": LIBS})
     ctx = b.new_context(viewport={"width": 1400, "height": 900})
     pg = ctx.new_page()
     errors, requests = [], []
@@ -30,8 +30,9 @@ with sync_playwright() as pw:
     slug = pg.get_attribute(".demo", "data-slug")
     pg.click(".demo")
     pg.wait_for_function("document.body.dataset.ready === '1'", timeout=60000)
-    pg.evaluate("player.engine.seek(20)")
-    pg.click(".dx-play")
+    pg.wait_for_function("player.engine.playing", timeout=5000)   # a demo card click starts playback
+    check("clicking a demo card starts playback", pg.evaluate("player.engine.playing"))
+    pg.evaluate("player.engine.seek(20)"); time.sleep(0.3)
     t0 = pg.evaluate("player.engine.audiblePosition()"); time.sleep(2); t1 = pg.evaluate("player.engine.audiblePosition()")
     check("plays on the audio clock", 1.5 < t1 - t0 < 2.5, f"{t0:.2f} -> {t1:.2f}")
     h0 = pg.evaluate("player.score.update(player.engine.audiblePosition())"); time.sleep(1); h1 = pg.evaluate("player.score.update(player.engine.audiblePosition())")
@@ -52,6 +53,7 @@ with sync_playwright() as pw:
     u1 = pg.evaluate("+document.querySelector('.dx-speed').value")
     check("1x sits at ~86% of the slider travel", 0.85 < u1 < 0.87, f"{u1:.3f}")
     before =pg.evaluate("player.engine.audiblePosition()")
+    pg.click("#fixgrid-btn")   # grid controls live in the collapsed Fix grid panel
     pg.select_option("#s-res", "32"); time.sleep(1)
     check("grid change keeps playback running", pg.evaluate("player.engine.playing") and pg.evaluate("player.engine.audiblePosition()") > before)
     pg.select_option("#s-res", "16"); time.sleep(0.3)

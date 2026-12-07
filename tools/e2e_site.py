@@ -39,7 +39,7 @@ def main():
     logs = []
     with sync_playwright() as p:
         br = p.chromium.launch(channel="chrome", headless=not a.headed, args=[
-            "--enable-unsafe-webgpu", "--enable-features=WebGPU", "--autoplay-policy=no-user-gesture-required"])
+            "--enable-unsafe-webgpu", "--enable-features=WebGPU", "--autoplay-policy=no-user-gesture-required", "--mute-audio"])
         ctx = br.new_context(viewport={"width": 1400, "height": 1000})
         pg = ctx.new_page()
         pg.on("console", lambda m: logs.append(f"[{m.type}] {m.text}"))
@@ -91,7 +91,7 @@ def main():
         pg.keyboard.press("t"); time.sleep(0.3)
         b = pg.evaluate("[document.querySelector('#player').dataset.ab, player.xfGain.drums.gain.value, player.xfGain.synth.gain.value]")
         pg.screenshot(path=str(out / "4-ab-transcription.png"))
-        pg.click(".dx-ab"); time.sleep(0.3)
+        pg.click(".dx-seg-b"); time.sleep(0.3)
         a_ = pg.evaluate("[document.querySelector('#player').dataset.ab, player.xfGain.drums.gain.value, player.xfGain.synth.gain.value]")
         ab_ok = b[0] == "B" and b[2] > 0.9 and b[1] < 0.01 and a_[0] == "A" and a_[1] > 0.9 and a_[2] < 0.01
         print(f"A/B: after T {b}, after click {a_} -> {'OK' if ab_ok else 'FAIL'}")

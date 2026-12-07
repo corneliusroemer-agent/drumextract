@@ -28,12 +28,6 @@ const idb = (() => {
 
 let demos = [], player = null, current = null, local = null, settings = null;
 
-// Compact layout (phones, portrait or landscape): grid/export controls collapse into a <details>, the transport
-// bar sits at the bottom of the screen. Must match the media query in site.css.
-const compact = matchMedia('(max-width: 700px), (pointer: coarse) and (max-height: 500px)');
-const syncCompact = () => { $('gridctl').open = !compact.matches; };
-compact.addEventListener('change', syncCompact);
-syncCompact();
 
 async function home() {
   document.body.dataset.view = 'home';
@@ -62,24 +56,41 @@ $('cta-demo').addEventListener('click', async () => {
 $('cta-own').addEventListener('click', () => { $('own').scrollIntoView({ behavior: 'smooth', block: 'start' }); setTimeout(() => $('drop').focus({ preventScroll: true }), 400); });
 
 // ---- song view (demo or own song) ----
-// spec: {key, title, info, stems: {drums, no_drums, mix} (URLs or AudioBuffers), auto, grids, attribution?}
+// spec: {key, title, meta: [nodes], badge?, about: [[label, text | node]], stems: {drums, no_drums, mix} (URLs or AudioBuffers),
+//        auto, grids, analysis}
+const node = (tag, text, attrs = {}) => { const e = document.createElement(tag); e.textContent = text; Object.assign(e, attrs); return e; };
+const isTouch = matchMedia('(pointer: coarse)').matches;
+function scoreHint() {
+  const p = node('div', ''); p.className = 'scorehint';
+  const legend = document.createElement('span'); legend.className = 'legend';
+  for (const [k, n] of [['cy', 'Cymbal'], ['hh', 'Hi-hat'], ['tt', 'Toms'], ['sd', 'Snare'], ['bd', 'Kick']]) {
+    const i = node('span', n); i.className = `lg lg-${k}`; legend.append(i);
+  }
+  const tips = document.createElement('span'); tips.className = 'tips';
+  tips.innerHTML = isTouch
+    ? 'Tap a cell to add or remove a hit · tap the bar numbers to seek · long-press and drag them to loop'
+    : 'Click a cell to add or remove a hit · click the bar numbers or the waveform to seek · drag across them to loop'
+      + '<span class="keys"><kbd>Space</kbd> play <kbd>T</kbd> swap <kbd>L</kbd> loop</span>';
+  p.append(legend, tips);
+  return p;
+}
 async function openSong(spec) {
   document.body.dataset.view = 'job';
   for (const s of ['home', 'job']) $(s).hidden = s !== 'job';
   current = spec;
   $('job-title').textContent = spec.title;
-  $('job-info').textContent = spec.info;
-  $('attribution').replaceChildren(...(spec.attribution || []));
-  $('attribution-m').replaceChildren(...(spec.attribution || []).map(n => n.cloneNode?.(true) ?? n));
+  $('job-badge').hidden = !spec.badge; $('job-badge').textContent = spec.badge || '';
   const [saved, sv] = await Promise.all([idb.get(spec.key), idb.get('settings:' + spec.key)]);
   settings = { resolution: 16, tempo_factor: 1, meter: 0, phase: 0, nudge: 0, ...(sv || {}) };
   setControls();
+  setGridPanel(!isDefault(settings));
   const g = currentGrid();
   showGrid(g);
+  $('reset-hits').hidden = !saved;
   $('player').replaceChildren();
   player = await createPlayer($('player'), {
-    stems: spec.stems, hits: saved || spec.auto, cells: g.cells,
-    onSave: hits => idb.set(spec.key, hits.map(({ t, lane, vel }) => ({ t, lane, vel }))),
+    stems: spec.stems, hits: saved || spec.auto, cells: g.cells, beforeScore: scoreHint(),
+    onSave: hits => { $('reset-hits').hidden = false; return idb.set(spec.key, hits.map(({ t, lane, vel }) => ({ t, lane, vel }))); },
   });
   window.player = player;
   document.body.dataset.ready = '1';
@@ -91,26 +102,35 @@ async function openDemo(slug) {
   const d = demos.find(x => x.slug === slug);
   if (!d) { location.hash = ''; return; }
   const base = `demos/${slug}/`;
-  const link = document.createElement('a'); link.href = d.page; link.textContent = `"${d.name}" by ${d.artist}`;
-  const lic = document.createElement('a'); lic.href = d.license_url || '#'; lic.textContent = d.license;
   const [auto, grids, analysis] = await Promise.all([getJSON(base + 'hits.json'), getJSON(base + 'grids.json'), getJSON(base + 'analysis.json')]);
+  const artist = node('a', d.artist, { href: d.page });
   return openSong({
-    key: `edits:demo:${slug}`, title: d.name, info: `${d.artist} · ${fmtDur(d.duration)} · ${d.transcriber} · beats: ${d.beats} · precomputed`,
+    key: `edits:demo:${slug}`, title: d.name, meta: [artist, ` · ${fmtDur(d.duration)}`], hits: auto.length,
+    about: [['Song', node('span', '')], ['Drum transcription', d.transcriber], ['Beat tracking', d.beats], ['Processing', 'Precomputed for this demo']],
+    credit: [node('a', `"${d.name}" by ${d.artist}`, { href: d.page }), ' · ', node('a', d.license, { href: d.license_url || '#' })],
     stems: { drums: base + 'drums.ogg', no_drums: base + 'no_drums.ogg', mix: base + 'original.ogg' },
-    auto, grids, analysis, attribution: [link, ' · ', lic],
+    auto, grids, analysis,
   });
 }
 
-// user-facing beat tracker name; the technical one is in the Running-locally box
+// user-facing beat tracker name
 const beatLabel = src => {
   const base = String(src || '').split(/[:+]/)[0];
-  return (base.startsWith('js fallback') ? 'beats estimated in browser' : `beats: ${base}`) + (/\+ov/.test(src || '') ? ' (adjusted)' : '');
+  return (base.startsWith('js fallback') ? 'estimated in the browser (onset autocorrelation)' : base) + (/\+ov/.test(src || '') ? ', adjusted' : '');
 };
 function showGrid(g) {
   const s = g.summary;
-  $('grid-summary').textContent = `≈${s.median_bpm} BPM · ${s.meter}/4 · bar 1 at ${s.first_downbeat.toFixed(2)} s · ${beatLabel(s.source)}`;
-  $('grid-summary-m').textContent = `≈${s.median_bpm} BPM · ${s.meter}/4`;
+  $('grid-summary').textContent = `≈${s.median_bpm} BPM · ${s.meter}/4`;
+  $('job-info').replaceChildren(...current.meta, ` · ${Math.round(s.median_bpm)} BPM · ${s.meter}/4 · ${current.hits} hits`);
+  const dl = $('about-body');
+  dl.replaceChildren();
+  const rows = [...current.about.filter(([k]) => k !== 'Song'), ['Grid', `${s.median_bpm} BPM, ${s.meter}/4, first downbeat at ${s.first_downbeat.toFixed(2)} s`], ['Beats from', beatLabel(s.source)]];
+  if (current.credit) rows.unshift(['Song', current.credit]);
+  for (const [k, v] of rows) { const dd = document.createElement('dd'); dd.append(...(Array.isArray(v) ? v : [v])); dl.append(node('dt', k), dd); }
 }
+function setGridPanel(open) { $('gridctl').hidden = !open; $('fixgrid-btn').setAttribute('aria-expanded', String(open)); }
+$('fixgrid-btn').addEventListener('click', () => setGridPanel($('gridctl').hidden));
+document.addEventListener('click', e => { const m = $('exportmenu'); if (m.open && !m.contains(e.target)) m.open = false; });
 // grid settings: precomputed grids for the defaults, gridFrom (same code as the Python app) otherwise
 const isDefault = s => s.tempo_factor === 1 && !s.meter && !s.phase && !s.nudge;
 function currentGrid() {
@@ -118,7 +138,7 @@ function currentGrid() {
 }
 function setControls() {
   $('s-res').value = settings.resolution; $('s-tf').value = settings.tempo_factor; $('s-meter').value = settings.meter;
-  $('s-ph').textContent = settings.phase; $('s-nudge').value = Math.round(settings.nudge * 1000);
+  $('s-ph').textContent = settings.phase > 0 ? `+${settings.phase}` : settings.phase; $('s-nudge').value = Math.round(settings.nudge * 1000);
 }
 function applySettings(patch) {
   if (!current) return;
@@ -140,6 +160,7 @@ function download(data, name, type) {
   document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 document.querySelectorAll('[data-exp]').forEach(b => b.addEventListener('click', () => {
+  $('exportmenu').open = false;
   if (!current || !player) return;
   const hits = player.hits, a = current.analysis, name = current.title.replace(/[^\w.-]+/g, '_');
   const kind = b.dataset.exp;
@@ -150,7 +171,7 @@ document.querySelectorAll('[data-exp]').forEach(b => b.addEventListener('click',
 }));
 $('reset-hits').onclick = async () => {
   if (!current || !confirm('Discard your edits for this song?')) return;
-  await idb.del(current.key); player?.setHits(current.auto);
+  await idb.del(current.key); player?.setHits(current.auto); $('reset-hits').hidden = true;
 };
 
 // ---- own song: device check, model status, decode, worker pipeline ----
@@ -413,7 +434,9 @@ async function process() {
     console.log('drumextract run', stats);
     local = {
       key: `edits:file:${hash}`, title: file.name.replace(/\.[^.]+$/, ''),
-      info: `${fmtDur(buf.duration)} · processed in this browser on ${backendLabel(r.backend, r.numThreads)} in ${fmtSec(total)} · ${r.hits.length} hits · ${beatLabel(r.analysis.beat_tracker)}`,
+      meta: [fmtDur(buf.duration)], hits: r.hits.length, badge: `Processed on this device in ${fmtSec(total)}`,
+      about: [['Drum transcription', 'ADTOF Frame_RNN, in the browser'], ['Separation', 'Demucs htdemucs (two stems), in the browser'],
+              ['Processing', `${backendLabel(r.backend, r.numThreads)}, ${fmtSec(total)} for ${fmtDur(buf.duration)} of audio`]],
       stems: { drums: toBuf(r.drums), no_drums: toBuf(r.no_drums), mix: buf }, auto: r.hits, grids: r.grids, analysis: r.analysis,
     };
     $('go').disabled = false;
