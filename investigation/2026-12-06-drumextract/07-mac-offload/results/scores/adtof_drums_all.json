@@ -1,5 +1,5 @@
 {
- "preds": "/Users/cr/code/claude-local/drumextract-gpu/results/preds/adtof_drums",
+ "preds": "results/preds/adtof_drums",
  "window": 0.05,
  "missing": [],
  "micro": {

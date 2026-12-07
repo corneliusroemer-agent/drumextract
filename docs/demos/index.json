@@ -1,0 +1,17 @@
+[
+ {
+  "slug": "delay-rock",
+  "title": "Delay Rock (ISRC USUAN1100262).mp3",
+  "artist": "Kevin MacLeod",
+  "license": "CC BY 3.0",
+  "license_url": "https://creativecommons.org/licenses/by/3.0",
+  "page": "https://commons.wikimedia.org/wiki/File:Delay_Rock_(ISRC_USUAN1100262).mp3",
+  "name": "Delay Rock",
+  "duration": 178.99,
+  "transcriber": "ADTOF Frame_RNN (PyTorch port)",
+  "beats": "beat_this final0",
+  "bpm": 111.11,
+  "hits": 990,
+  "bytes": 6857218
+ }
+]

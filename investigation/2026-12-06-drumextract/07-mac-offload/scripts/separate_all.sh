@@ -3,7 +3,7 @@
 # Usage: separate_all.sh [id ...]   (no args: all 87 tracks)
 # Output: data/stems_mac/htdemucs/<id>/{drums,no_drums}.wav ; timing in data/stems_mac/timing.txt
 set -euo pipefail
-ROOT=/Users/cr/code/claude-local/drumextract-gpu
+ROOT="${DRUMEXTRACT_GPU_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
 PY=$ROOT/.venv-new/bin/python
 IN=$ROOT/tmp/sepin
 OUT=$ROOT/data/stems_mac

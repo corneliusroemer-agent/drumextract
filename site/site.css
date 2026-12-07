@@ -1,0 +1,11 @@
+.intro p { margin: 0; line-height: 1.5; }
+kbd { border: 1px solid #b9c2ce; border-bottom-width: 2px; border-radius: 3px; padding: 0 4px; font-size: 12px; background: #fff; }
+.demos { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; }
+.demo { display: block; border: 1px solid #dde1e7; border-radius: 6px; padding: 10px 12px; text-decoration: none; color: inherit; background: #fbfcfd; }
+.demo:hover { border-color: #2563eb; background: #f3f7ff; }
+.demo b { display: block; font-size: 15px; margin-bottom: 2px; }
+.demo small { color: #5b6b80; display: block; }
+.demo .edited { color: #b45309; font-weight: 600; }
+.attribution { font-size: 12px; color: #5b6b80; }
+.foot { max-width: 1400px; margin: 10px auto 30px; padding: 0 16px; font-size: 12px; color: #5b6b80; }
+.foot a, .attribution a { color: #2563eb; }

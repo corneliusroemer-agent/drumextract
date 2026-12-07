@@ -1,9 +1,10 @@
 """Score every results/preds/<transcriber>_<input> dir with the box harness (evaluate.py), all 87 and MDB 23.
 Writes results/scores/<transcriber>_<input>_<subset>.json and results/summary.md (markdown tables)."""
+import os
 import json, math, sys
 from pathlib import Path
 
-ROOT = Path("/Users/cr/code/claude-local/drumextract-gpu")
+ROOT = Path(os.environ.get("DRUMEXTRACT_GPU_ROOT", Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(ROOT / "boxcode/investigation/2026-12-06-drumextract/01-eval-harness"))
 import evaluate  # noqa: E402
 

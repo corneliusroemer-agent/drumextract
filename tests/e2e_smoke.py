@@ -53,7 +53,7 @@ with sync_playwright() as pw:
           xg() == [0, 1] and "Transcription" in pg.text_content(".dx-hearing") and pg.evaluate("player.engine.tracks.get('drums').src === window._src") and 0 < p1 - p0 < 0.6,
           f"{xg()} {pg.text_content('.dx-hearing')} pos {p0:.2f}->{p1:.2f}")
     pg.screenshot(path=str(shots / "04-ab-transcription.png"))
-    pg.click(".dx-scorebox"); pg.keyboard.press("t"); time.sleep(0.1)
+    pg.click("#job-title"); pg.keyboard.press("t"); time.sleep(0.1)
     check("T flips back to the drum stem", xg() == [1, 0] and pg.evaluate("document.querySelector('#player').dataset.ab") == "A", str(xg()))
     pg.fill(".dx-xfade", "0.5"); pg.dispatch_event(".dx-xfade", "input"); time.sleep(0.1)
     check("crossfader centre is equal power (0.707 each)", all(abs(x - 0.707) < 0.01 for x in xg()), f"{xg()} {pg.text_content('.dx-hearing')}")

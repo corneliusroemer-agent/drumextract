@@ -7,7 +7,7 @@ demucs = this Mac's htdemucs stems in data/stems_mac/htdemucs/<id>/drums.wav (al
 import argparse, json, os, sys, time
 from pathlib import Path
 
-ROOT = Path("/Users/cr/code/claude-local/drumextract-gpu")
+ROOT = Path(os.environ.get("DRUMEXTRACT_GPU_ROOT", Path(__file__).resolve().parent.parent))
 BOX = "/home/agent/work/drumextract/data/"
 os.environ.setdefault("ADTOF_SRC", str(ROOT / "ext/ADTOF-pytorch/src"))
 os.environ.setdefault("DRUMEXTRACT_THREADS", "8")

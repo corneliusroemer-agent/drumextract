@@ -1,5 +1,5 @@
 {
- "preds": "/Users/cr/code/claude-local/drumextract-gpu/results/preds/v02_demucs",
+ "preds": "results/preds/v02_demucs",
  "window": 0.05,
  "missing": [],
  "micro": {
