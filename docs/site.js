@@ -1,10 +1,10 @@
 // Static (GitHub Pages) shell: demo list, in-browser processing of the visitor's own song, player view,
 // edits kept in IndexedDB. No server API.
-import { createPlayer } from './player.js?v=95184f40de';
-import * as mc from './proc/modelcache.js?v=95184f40de';
-import { deviceInfo } from './proc/device.js?v=95184f40de';
-import { isolation } from './proc/isolation.js?v=95184f40de';
-import { gridFrom, midiBytes, asciiTab, musicxml } from './proc/export.js?v=95184f40de';
+import { createPlayer } from './player.js?v=b5506c8514';
+import * as mc from './proc/modelcache.js?v=b5506c8514';
+import { deviceInfo } from './proc/device.js?v=b5506c8514';
+import { isolation } from './proc/isolation.js?v=b5506c8514';
+import { gridFrom, midiBytes, asciiTab, musicxml } from './proc/export.js?v=b5506c8514';
 
 const $ = id => document.getElementById(id);
 const fmtDur = s => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
@@ -328,7 +328,7 @@ const STAGES = [
 function getWorker(backend) {
   if (worker && workerBackend === backend) return worker;
   worker?.terminate();
-  worker = new Worker(new URL('./proc/pipeline-worker.js?v=95184f40de', import.meta.url), { type: 'module' });
+  worker = new Worker(new URL('./proc/pipeline-worker.js?v=b5506c8514', import.meta.url), { type: 'module' });
   workerBackend = backend;
   return worker;
 }

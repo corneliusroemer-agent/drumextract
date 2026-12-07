@@ -1,6 +1,6 @@
 // Beat and downbeat tracking in the browser.
 //
-//   import { track } from "./beats.js?v=95184f40de";
+//   import { track } from "./beats.js?v=b5506c8514";
 //   const { beats, downbeats, source } = await track(mono, 44100, { ort, modelUrl: "models/beat_this_small0.onnx" });
 //   const fb = await track(mono, 44100, { hits });       // no model: JS fallback (onset autocorrelation + DP),
 //                                                         // downbeat phase from kick/snare hits if given
@@ -10,7 +10,7 @@
 // 1500 frames with 6-frame borders (keep_first), then beat_this's "minimal" postprocessor (max-pool 7, logit > 0,
 // adjacent peaks merged, downbeats snapped to beats). Mirrors beat_this.inference.File2Beats(dbn=False).
 // Worker-friendly: no DOM, no AudioContext.
-import { resample } from "./resample.js?v=95184f40de";
+import { resample } from "./resample.js?v=b5506c8514";
 
 const SR = 22050, N_FFT = 1024, HOP = 441, N_MELS = 128, FPS = 50, CHUNK = 1500, BORDER = 6;
 const f32 = Math.fround;

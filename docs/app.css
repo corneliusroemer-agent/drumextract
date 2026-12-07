@@ -86,3 +86,8 @@ button { cursor: pointer; }
   .dx-xfade { order: 3; flex: 1 0 100%; margin: 0; }
   .dx-abl-b { margin-left: auto; }
 }
+.dx-volbox { position: relative; display: inline-flex; align-items: center; gap: 4px; }
+.dx-volbtn { width: 32px; height: 28px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+.dx-volbtn svg { width: 18px; height: 18px; }
+.dx-volpop { display: inline-flex; align-items: center; }
+.dx-master { width: 90px; margin: 0; }
