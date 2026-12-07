@@ -14,6 +14,7 @@
 
 export const LANES = ['CY', 'HH', 'TT', 'SD', 'BD'];   // display order, top to bottom
 export const LANE_NAMES = { CY: 'Cymbal', HH: 'Hi-hat', TT: 'Toms', SD: 'Snare', BD: 'Kick' };
+export const LANE_SHORT = { CY: 'Cym', HH: 'Hat', TT: 'Tom', SD: 'Snr', BD: 'Kick' };
 export const dbToGain = db => (db <= -60 ? 0 : Math.pow(10, db / 20));
 const START_DELAY = 0.03;
 const MASTER_DB_DEFAULT = -6, MASTER_DB_KEY = 'drumextract-master-db';  // s; lets every source of a (re)start be scheduled for the same render quantum
@@ -317,6 +318,8 @@ export const VOICES = {
     return [n];
   },
   TT(ctx, out, t, v) { const o = osc(ctx, 'sine', t, 0.35, 200, 110, 0.2); o.connect(env(ctx, out, t, v * 0.8, 0.3)); return [o]; },
+  // metronome click: higher on the downbeat (velocity 127)
+  CK(ctx, out, t, v) { const o = osc(ctx, 'sine', t, 0.06, v > 0.95 ? 1760 : 1175); o.connect(env(ctx, out, t, v * 0.5, 0.04)); return [o]; },
   CY(ctx, out, t, v) {
     const n = noise(ctx, t, 1.0);
     n.connect(new BiquadFilterNode(ctx, { type: 'highpass', frequency: 5000 })).connect(env(ctx, out, t, v * 0.45, 0.9, 0.002));
@@ -451,11 +454,13 @@ export class Score {
   // screen cells and lanes are sized as tap targets. The score re-renders when the container width changes.
   constructor(container, { barsPerRow = 'auto', maxBarsPerRow = 4, minCellW, laneH, waveH = 40, labelW, lanes = LANES, onEdit, onSeek } = {}) {
     const coarse = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
-    minCellW ??= coarse ? 21 : 8; laneH ??= coarse ? 26 : 19; labelW ??= coarse ? 36 : 66;
+    minCellW ??= coarse ? 21 : 8; laneH ??= coarse ? 26 : 19; labelW ??= coarse ? 46 : 66;
     Object.assign(this, { container, barsPerRow, maxBarsPerRow, minCellW, laneH, waveH, labelW, lanes, onEdit, onSeek });
     this.headH = coarse ? 32 : 16;    // bar-number strip; on touch tall enough for the loop handles' 32 px targets
     this.handleW = coarse ? 32 : 14;  // hit width of a loop-edge handle
     this.cells = []; this.hits = []; this.waveform = null;
+    this.history = [];     // edits, newest last, for undo
+    this.editable = true;  // false: a click on a cell seeks instead (touch, until Edit is on)
     this.follow = true;
     this._cur = -2; this._curRow = -1;
     container.classList.add('dx-score');
@@ -464,7 +469,25 @@ export class Score {
       this._selEnd = 0;
       this._click(e);
     });
+    container.tabIndex = 0;
+    container.setAttribute('role', 'application');
+    container.setAttribute('aria-roledescription', 'drum score');
+    container.setAttribute('aria-label', 'Drum score. Arrow keys move the cursor, Enter adds or removes a hit');
+    this.kc = null;   // keyboard cursor {ci, l}
+    container.addEventListener('focus', () => { if (!this.kc && this.cells.length) { this.kc = { ci: Math.max(0, this._cur), l: this.lanes.indexOf('SD') }; } this._drawCursor(); });
+    container.addEventListener('blur', () => this._drawCursor(true));
+    container.addEventListener('keydown', e => {
+      if (!this.kc || e.ctrlKey || e.metaKey || e.altKey) return;
+      const k = e.key, n = this.cells.length, L = this.lanes.length;
+      if (k === 'ArrowLeft' || k === 'ArrowRight') this.kc.ci = clamp(this.kc.ci + (k === 'ArrowRight' ? 1 : -1) * (e.shiftKey ? 4 : 1), 0, n - 1);
+      else if (k === 'ArrowUp' || k === 'ArrowDown') this.kc.l = clamp(this.kc.l + (k === 'ArrowDown' ? 1 : -1), 0, L - 1);
+      else if (k === 'Enter') this.toggle(this.kc.ci, this.lanes[this.kc.l]);
+      else return;
+      e.preventDefault(); e.stopPropagation();
+      this._drawCursor();
+    });
     this.loopBars = null;   // [first, last] bar numbers of the selected loop range, or null
+    this.queuedBars = null; // range that takes over at the end of the current pass (drawn as an outline)
     this._initLoopSelect();
     if (typeof ResizeObserver !== 'undefined') {
       let pending = 0;
@@ -477,6 +500,8 @@ export class Score {
   }
   // displayed bar number: the first complete bar is 1; a pickup before it has none
   barLabel(bar) { return bar < (this.bar1 ?? 0) ? '' : String(bar - (this.bar1 ?? 0) + 1); }
+  // header text over a bar: 'Pickup' before bar 1, 'Bar 1' for the first full bar, the number after that
+  _barHead(bar) { const l = this.barLabel(bar); return l === '' ? 'Pickup' : l === '1' ? 'Bar 1' : l; }
   _width() { return Math.max(200, this.container.clientWidth - 4); }
   destroy() { this._ro?.disconnect(); }
   setWaveform(w) { this.waveform = w; this.render(); }
@@ -540,13 +565,14 @@ export class Score {
         cellsOfBar.forEach((ci, k) => { this.cellX[ci] = this.labelW + j * barW + (off + k) * w; this.cellW[ci] = w; this.cellRow[ci] = r; });
       });
       el(svg, 'rect', { x: this.labelW, y: head, width: rowBars.length * barW, height: gridH, class: 'dx-bg' });
-      const loopG = el(svg, 'g', { class: 'dx-loop' });
+      el(svg, 'rect', { x: this.labelW, y: 0, width: rowBars.length * barW, height: head, class: 'dx-headzone' });
+      el(svg, 'rect', { x: this.labelW, y: head + gridH, width: rowBars.length * barW, height: H - head - gridH, class: 'dx-wavezone' });
+      const loopG = el(svg, 'g', { class: 'dx-loopg' });
       rowBars.forEach((cellsOfBar, j) => {   // part of a cut bar outside the song: shaded
         const x0 = this.labelW + j * barW, xa = this.cellX[cellsOfBar[0]], ci = cellsOfBar[cellsOfBar.length - 1], xb = this.cellX[ci] + this.cellW[ci];
         if (xa - x0 > 1) el(svg, 'rect', { x: x0, y: head, width: xa - x0, height: gridH, class: 'dx-out' });
         if (x0 + barW - xb > 1) el(svg, 'rect', { x: xb, y: head, width: x0 + barW - xb, height: gridH, class: 'dx-out' });
       });
-      const hl = el(svg, 'rect', { x: -100, y: head, width: 0, height: gridH + this.waveH + 4, class: 'dx-hl' });
       let d = '', dBeat = '', dBar = '';
       for (const ci of idx) {
         const x = this.cellX[ci].toFixed(1), c = this.cells[ci];
@@ -563,23 +589,31 @@ export class Score {
       this.lanes.forEach((lane, l) => {
         const yc = head + l * this.laneH + this.laneH / 2;
         el(svg, 'circle', { cx: 6, cy: yc, r: 3.5, class: `dx-dot dx-dot-${lane}` });
-        el(svg, 'text', { x: 14, y: yc + 4, class: 'dx-lane' }, longNames ? LANE_NAMES[lane] : lane);
+        el(svg, 'text', { x: 14, y: yc + 4, class: 'dx-lane' }, longNames ? LANE_NAMES[lane] : LANE_SHORT[lane]);
       });
-      rowBars.forEach((cellsOfBar, j) => el(svg, 'text', { x: this.labelW + j * barW + 3, y: head - 5, class: 'dx-barno' }, this.barLabel(this.cells[cellsOfBar[0]].bar)));
+      rowBars.forEach((cellsOfBar, j) => el(svg, 'text', { x: this.labelW + j * barW + 3, y: head - 5, class: 'dx-barno' }, this._barHead(this.cells[cellsOfBar[0]].bar)));
+      // beat counts (2 3 4 …) over the beat lines when a beat is wide enough to carry one
+      if (barW * subs / nominal >= 22) for (const ci of idx) {
+        const c = this.cells[ci];
+        if (c.sub === 0 && c.beat > 0) el(svg, 'text', { x: (this.cellX[ci] + 3).toFixed(1), y: head - 5, class: 'dx-beatno' }, String(c.beat + 1));
+      }
       // waveform under the grid, on the same time->x mapping as the cells
       const wave = el(svg, 'path', { class: 'dx-wave' });
       const hitsG = el(svg, 'g', { class: 'dx-hits' });
-      const ph = el(svg, 'line', { x1: -10, x2: -10, y1: head - 4, y2: H - 2, class: 'dx-playhead' });
+      // playhead: one line per row at x = 0, moved with a CSS transform (compositor only, sub-pixel)
+      const ph = el(svg, 'line', { x1: 0, x2: 0, y1: head - 4, y2: H - 2, class: 'dx-playhead', style: 'transform: translateX(-10px)' });
+      const kcur = el(svg, 'rect', { x: -100, y: head, width: 0, height: this.laneH, rx: 2, class: 'dx-kcur' });   // keyboard cursor
       const handleG = el(svg, 'g', { class: 'dx-handles' });   // on top: the loop-edge handles take pointer events first
       this.container.appendChild(svg);
       const rbars = rowBars.map((cellsOfBar, j) => ({ bar: this.cells[cellsOfBar[0]].bar, x0: this.labelW + j * barW, x1: this.labelW + (j + 1) * barW }));
-      this.rows.push({ svg, idx, hl, ph, wave, hitsG, loopG, handleG, bars: rbars, x0: this.labelW, x1: xEnd, gi: b0, barW });
+      this.rows.push({ svg, idx, ph, kcur, wave, hitsG, loopG, handleG, bars: rbars, x0: this.labelW, x1: xEnd, gi: b0, barW });
     }
     this.barNums = bars.map(cs => this.cells[cs[0]].bar);
     this._drawWaves();
     this._drawLoop();
     this._assign();
     this._drawAllHits();
+    if (this.kc) this._drawCursor();
     this.renderMs = performance.now() - t0;
   }
   // ---- loop range. Set by dragging across the bar numbers (mouse), shift-click, long-press + drag (touch), or by
@@ -634,6 +668,7 @@ export class Score {
       if (!sel) return;
       const bar = this._barAtPoint(sel.x, sel.y, sel.mode === 'select' ? null : sel.mode);
       if (bar == null) return;
+      if (sel.mode === 'select' && !sel.moved && bar === sel.anchor) return;
       let range = [sel.anchor, bar];
       if (sel.mode === 'a') range = [Math.min(bar, sel.anchor), sel.anchor];
       if (sel.mode === 'b') range = [sel.anchor, Math.max(bar, sel.anchor)];
@@ -657,7 +692,7 @@ export class Score {
     };
     const begin = (s) => { sel = s; s.x0 = s.x; s.y0 = s.y; last = 0; this.dragging = true; c.classList.add('dx-dragging'); if (!raf) raf = requestAnimationFrame(tick); };
     // auto-scroll arms once the pointer has moved: a press that starts near an edge does not scroll by itself
-    const move = (x, y) => { if (!sel) return; sel.armed ||= Math.hypot(x - sel.x0, y - sel.y0) > 8; sel.x = x; sel.y = y; update(); };
+    const move = (x, y) => { if (!sel) return; const d = Math.hypot(x - sel.x0, y - sel.y0); sel.armed ||= d > 8; sel.dragged ||= d > 4; sel.x = x; sel.y = y; update(); };
     const finish = (commit) => {
       if (!sel) return;
       cancelAnimationFrame(raf); raf = 0;
@@ -666,14 +701,17 @@ export class Score {
         if (sel.mode === 'select') this._selAnchor = sel.anchor;
         this._selEnd = performance.now();
         if (sel.moved || sel.mode === 'select') this.setLoopBars(this.loopBars, true);
-      } else if (!sel.moved && !sel.touch) this.setLoopBars(sel.prev, false);   // plain click: keep the old range, click seeks
+      } else if (!sel.moved && !sel.touch) {   // plain click: keep the old range, the click seeks (or clears, on the band)
+        if (String(sel.prev) !== String(this.loopBars)) this.setLoopBars(sel.prev, false);   // unchanged: no redraw, so the click still lands on the band
+        if (sel.dragged) this._selEnd = performance.now();   // moved more than 4 px inside one bar: a drag, not a click
+      }
       sel = null;
     };
     const handleAt = (target) => target.closest?.('.dx-handle')?.dataset.edge || null;
     const handleSel = (edge, x, y, touch) => ({ mode: edge, anchor: edge === 'a' ? this.loopBars[1] : this.loopBars[0], moved: false, touch, prev: this.loopBars, x, y });
     // mouse / pen: press on a bar number or a loop-edge handle and drag
     c.addEventListener('pointerdown', e => {
-      if (e.pointerType === 'touch' || e.button !== 0 || e.shiftKey) return;
+      if (e.pointerType === 'touch' || e.button !== 0) return;
       const edge = this.loopBars && handleAt(e.target);
       const bar = edge ? null : this._inHeader(e);
       if (!edge && bar == null) return;
@@ -735,25 +773,43 @@ export class Score {
     const hw = this.handleW, gh = this.head - 4;
     for (const row of this.rows) {
       row.loopG.replaceChildren(); row.handleG.replaceChildren();
+      if (this.queuedBars) {
+        const [qa, qb] = this.queuedBars, qs = row.bars.filter(b => b.bar >= qa && b.bar <= qb);
+        if (qs.length) {
+          const x = qs[0].x0, w = qs[qs.length - 1].x1 - x;
+          el(row.loopG, 'rect', { x: x + 1, y: 1, width: w - 2, height: this.head + this.gridH - 2, rx: 3, class: 'dx-loopnext' });
+        }
+      }
       if (!this.loopBars) continue;
       const [lo, hi] = this.loopBars;
       const bs = row.bars.filter(b => b.bar >= lo && b.bar <= hi);
       if (!bs.length) continue;
       const x = bs[0].x0, w = bs[bs.length - 1].x1 - x;
-      el(row.loopG, 'rect', { x, y: 0, width: w, height: this.head - 2, class: 'dx-loophead' });
+      el(el(row.loopG, 'rect', { x, y: 0, width: w, height: this.head - 2, class: 'dx-loophead' }), 'title', {}, 'Click to stop looping these bars · drag the edges to resize');
       el(row.loopG, 'rect', { x, y: this.head, width: w, height: this.gridH, class: 'dx-loopbody' });
       // handles on the range's first and last bar line: a grip in the bar-number strip over a wider hit area
       for (const [edge, ex] of [['a', bs[0].bar === lo ? x : null], ['b', bs[bs.length - 1].bar === hi ? x + w : null]]) {
         if (ex === null) continue;
         const g = el(row.handleG, 'g', { class: `dx-handle dx-handle-${edge}`, 'data-edge': edge });
-        el(g, 'title', {}, edge === 'a' ? 'Drag to move the loop start' : 'Drag to move the loop end');
+        el(g, 'title', {}, edge === 'a' ? 'Drag to move the loop start (snaps to bar lines)' : 'Drag to move the loop end (snaps to bar lines)');
         el(g, 'rect', { x: clamp(ex - hw / 2, 0, this.W - hw), y: 0, width: hw, height: this.head, class: 'dx-handle-hit' });
         el(g, 'line', { x1: ex, x2: ex, y1: this.head, y2: this.head + this.gridH, class: 'dx-handle-line' });
-        el(g, 'rect', { x: clamp(ex - 3, 0, this.W - 6), y: 1, width: 6, height: gh, rx: 3, class: 'dx-handle-grip' });
+        // grip: a short bar with two ridges, always shown while a range exists
+        const gx = clamp(ex - 4.5, 0, this.W - 9), gm = 1 + gh / 2, gl = Math.min(4, gh / 2 - 3);
+        el(g, 'rect', { x: gx, y: 1, width: 9, height: gh, rx: 3, class: 'dx-handle-grip' });
+        el(g, 'path', { d: `M${gx + 3.2} ${gm - gl}V${gm + gl}M${gx + 5.8} ${gm - gl}V${gm + gl}`, class: 'dx-handle-ridge' });
+      }
+      if (bs[bs.length - 1].bar === hi && w >= 3 * hw) {   // x at the band's right end: stops looping these bars
+        const r = Math.min(7, (this.head - 4) / 2 + 1), cx = x + w - hw / 2 - r - 3, cy = (this.head - 2) / 2;
+        const g = el(row.handleG, 'g', { class: 'dx-loopx' });
+        el(g, 'title', {}, 'Stop looping these bars');
+        el(g, 'circle', { cx, cy, r });
+        el(g, 'path', { d: `M${cx - r * 0.4} ${cy - r * 0.4}L${cx + r * 0.4} ${cy + r * 0.4}M${cx + r * 0.4} ${cy - r * 0.4}L${cx - r * 0.4} ${cy + r * 0.4}` });
       }
     }
   }
   clearLoop() { if (this.loopBars) this.setLoopBars(null, true); }
+  setQueuedBars(bars) { this.queuedBars = bars ? [Math.min(...bars), Math.max(...bars)] : null; this._drawLoop(); }
   _cellEnd(i) { return i + 1 < this.cells.length ? this.cells[i + 1].t : this.cells[i].t + (i > 0 ? this.cells[i].t - this.cells[i - 1].t : 0.125); }
   // seconds at pixel x within a row (piecewise linear across that row's cells)
   _tOf(row, x) {
@@ -792,16 +848,13 @@ export class Score {
     const r = Number(svg.dataset.row), row = this.rows[r];
     const box = svg.getBoundingClientRect();
     const x = e.clientX - box.left, y = e.clientY - box.top;
-    if (y < this.head && (x < row.x0 || x >= row.x1)) { this.setLoopBars(null, true); return; }   // empty header area
+    if (y < this.head && this.loopBars) {   // the shaded band (or its x): stop looping these bars
+      const bar = this._barAt(row, x);
+      if (bar != null && bar >= this.loopBars[0] && bar <= this.loopBars[1]) { this.onBandClick ? this.onBandClick() : this.setLoopBars(null, true); return; }
+    }
     if (x < row.x0 || x >= row.x1) return;
     const t = this._tOf(row, x);
-    if (y < this.head && e.shiftKey) {   // extend the loop range to this bar
-      const bar = this._barAt(row, x), from = this.loopBars ? this._selAnchor : (this._cur >= 0 ? this.cells[this._cur].bar : bar);
-      this._selAnchor = from;
-      this.setLoopBars([from, bar], true);
-      return;
-    }
-    if (y < this.head || y > this.head + this.gridH || e.shiftKey) { this.onSeek?.(t); return; }   // header / waveform: seek
+    if (y < this.head || y > this.head + this.gridH || !this.editable) { this.onSeek?.(t); return; }   // header / waveform: seek
     // cell under the pointer
     let ci = row.idx[0];
     for (const i of row.idx) if (this.cellX[i] <= x) ci = i;
@@ -825,6 +878,31 @@ export class Score {
       change = { op: 'add', hit: h };
     }
     this._drawRowHits(this.cellRow[ci]);
+    this.history.push({ ci, lane });
+    if (this.history.length > 200) this.history.shift();
+    this.onEdit?.(this.hits, change);
+    return change;
+  }
+  _drawCursor(hide = false) {
+    if (!this.rows) return;
+    for (const row of this.rows) row.kcur.setAttribute('x', -100);
+    if (hide || !this.kc || document.activeElement !== this.container) return;
+    const { ci, l } = this.kc, row = this.rows[this.cellRow[ci]];
+    if (!row) return;
+    row.kcur.setAttribute('x', this.cellX[ci] + 0.5); row.kcur.setAttribute('y', this.head + l * this.laneH + 0.5);
+    row.kcur.setAttribute('width', Math.max(2, this.cellW[ci] - 1)); row.kcur.setAttribute('height', this.laneH - 1);
+    const c = this.cells[ci], lane = this.lanes[l], hit = this.cellMap.get(ci)?.[lane];
+    if (!this.readout) { this.readout = document.createElement('span'); this.readout.className = 'dx-sr'; this.readout.setAttribute('aria-live', 'polite'); this.container.after(this.readout); }
+    this.readout.textContent = `${this._barHead(c.bar)}, beat ${c.beat + 1}${c.sub ? `, step ${c.sub + 1}` : ''}, ${LANE_NAMES[lane]}: ${hit ? 'hit' : 'empty'}`;
+    const r = row.svg.getBoundingClientRect(), [it, ib] = this.scrollInsets?.() || [0, 0];
+    if (r.top < it || r.bottom > innerHeight - ib) window.scrollBy(0, r.top < it ? r.top - it - 8 : r.bottom - innerHeight + ib + 8);
+  }
+  // undo the last edit (a toggle is its own inverse)
+  undo() {
+    const last = this.history.pop();
+    if (!last) return null;
+    const change = this.toggle(last.ci, last.lane);
+    this.history.pop();   // the undo itself is not an edit to undo
     this.onEdit?.(this.hits, change);
     return change;
   }
@@ -836,10 +914,9 @@ export class Score {
     if (i >= 0 && pos >= this._cellEnd(i)) i = -1;      // past the end of the grid
     if (i !== this._cur) {
       const old = this._cur >= 0 ? this.rows[this.cellRow[this._cur]] : null;
-      if (old) { old.hl.setAttribute('x', -100); old.ph.setAttribute('x1', -10); old.ph.setAttribute('x2', -10); }
+      if (old && (i < 0 || this.cellRow[i] !== this.cellRow[this._cur])) old.ph.style.transform = 'translateX(-10px)';   // jumps, no slide
       if (i >= 0) {
         const row = this.rows[this.cellRow[i]];
-        row.hl.setAttribute('x', this.cellX[i]); row.hl.setAttribute('width', this.cellW[i]);
         if (this.cellRow[i] !== this._curRow && this.follow && !this.dragging) this._scrollTo(row.svg);   // a loop drag owns the scroll
         this._curRow = this.cellRow[i];
       }
@@ -849,8 +926,7 @@ export class Score {
     if (i >= 0) {   // smooth playhead inside the cell
       const row = this.rows[this.cellRow[i]];
       const f = clamp((pos - T[i].t) / (this._cellEnd(i) - T[i].t), 0, 1);
-      const x = (this.cellX[i] + f * this.cellW[i]).toFixed(1);
-      row.ph.setAttribute('x1', x); row.ph.setAttribute('x2', x);
+      row.ph.style.transform = `translateX(${(this.cellX[i] + f * this.cellW[i]).toFixed(2)}px)`;
     }
     return i;
   }
@@ -862,8 +938,12 @@ export class Score {
       if (top < c.scrollTop || top + svg.clientHeight > c.scrollTop + c.clientHeight) c.scrollTop = Math.max(0, top - 8);
       return;
     }
+    // page scroll: only when the playhead's row leaves the visible band between the sticky / fixed transport and the
+    // window edge; it is then put a third of the way down that band
     const [insetTop, insetBottom] = this.scrollInsets?.() || [0, 0], r = svg.getBoundingClientRect();
-    if (r.top < insetTop || r.bottom > innerHeight - insetBottom) window.scrollBy({ top: r.top - insetTop - 12, behavior: 'smooth' });
+    if (r.top >= insetTop + 2 && r.bottom <= innerHeight - insetBottom - 2) return;
+    const room = innerHeight - insetTop - insetBottom, target = insetTop + Math.max(8, (room - r.height) / 3);
+    window.scrollBy({ top: r.top - target, behavior: 'smooth' });
   }
 }
 
@@ -876,17 +956,43 @@ const TRACKS = [
 ];
 const ICON_PLAY = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6 3.8v12.4a.8.8 0 0 0 1.2.7l10-6.2a.8.8 0 0 0 0-1.4l-10-6.2A.8.8 0 0 0 6 3.8z"/></svg>';
 const ICON_PAUSE = '<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="4.5" y="3.5" width="4" height="13" rx="1"/><rect x="11.5" y="3.5" width="4" height="13" rx="1"/></svg>';
+const ICON_MIX = '<svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M5 3v14M10 3v14M15 3v14"/><rect x="3" y="11" width="4" height="3" rx="1" fill="currentColor"/><rect x="8" y="5" width="4" height="3" rx="1" fill="currentColor"/><rect x="13" y="9" width="4" height="3" rx="1" fill="currentColor"/></svg>';
 // filled part of a range track (CSS reads --p)
 const paint = r => r.style.setProperty('--p', `${100 * (r.value - r.min) / ((r.max - r.min) || 1)}%`);
 const fmt = s => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`;
 const LOOP_PRESETS = [1, 2, 4, 8], LOOP_HINT_KEY = 'drumextract.loopHintSeen';
 const SPEED_MIN = 0.25, SPEED_MAX = 4, SPEED_SNAPS = [0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4], SPEED_SNAP_U = 0.012;
+const VOL_STEP = 3;   // dB per - / + press
+// Keyboard shortcuts: one list for the handler's documentation, the ? overlay and the tooltips.
+export const SHORTCUTS = [
+  [['Space'], 'Play / pause'],
+  [['T'], 'Real drums ↔ transcription'],
+  [['L'], 'Loop on / off'],
+  [['←', '→'], 'Move the loop by its own length. While it plays, the move waits for the end of the pass. Without a loop: one bar back / forward'],
+  [['[', ']'], 'Same as ← / →'],
+  [['↑', '↓'], 'Loop length: 1, 2, 4, 8 bars (also waits for the end of the pass)'],
+  [['S', 'F'], 'Slower / faster: 0.25×, 0.5×, 0.75×, 1×, 1.5×, 2×, 3×, 4×'],
+  [['M'], 'Mute / unmute'],
+  [['-', '+'], 'Volume down / up'],
+  [['0', 'Home'], 'Back to the start (of the loop, if one is set)'],
+  [['Esc'], 'Close a popover; cancel a waiting loop move; then stop looping the bars'],
+  [['?'], 'Show this list'],
+];
 function h(tag, attrs = {}, ...kids) {
   const e = document.createElement(tag);
   for (const k in attrs) { if (k.startsWith('on')) e.addEventListener(k.slice(2), attrs[k]); else e.setAttribute(k, attrs[k]); }
   e.append(...kids);
   return e;
 }
+// Keyboard navigation (Tab) vs pointer: a control reached with Tab keeps its own keys (Space presses a button, arrows move
+// a radio group); after a click, Space and the arrows stay shortcuts. (:focus-visible is not a reliable signal for this.)
+let kbdNav = false;
+if (typeof document !== 'undefined') {
+  document.addEventListener('pointerdown', () => { kbdNav = false; }, true);
+  document.addEventListener('keydown', e => { if (e.key === 'Tab') kbdNav = true; }, true);
+}
+const byPointer = () => !kbdNav;
+const kc = (...keys) => h('span', { class: 'dx-kc', 'aria-hidden': 'true' }, ...keys.map(k => h('kbd', {}, k)));
 
 // root: element to build into. opts: {stems: {drums, no_drums, mix}, hits, cells, saveUrl, onSave, peaks, tracks}
 export async function createPlayer(root, opts) {
@@ -894,88 +1000,145 @@ export async function createPlayer(root, opts) {
   const stemSrc = id => (typeof opts.stems[id] === 'string' ? { id, url: opts.stems[id] } : { id, buffer: opts.stems[id] });
   const tracks = opts.tracks || TRACKS;
   let hits = opts.hits.slice();
-  const status = h('span', { class: 'dx-status' });
+  const status = h('span', { class: 'dx-status', role: 'status' });
   // master volume, remembered in localStorage. On the compact (phone) layout the slider is a popover over the icon.
   const savedDb = (() => { try { const v = localStorage.getItem(MASTER_DB_KEY); return v === null ? null : Number(v); } catch (e) { return null; } })();
   if (Number.isFinite(savedDb)) engine.setMasterVolume(savedDb);
-  const masterVol = h('input', { type: 'range', class: 'dx-master', min: -40, max: 6, step: 1, value: engine.volumeDb, 'aria-label': 'Master volume' });
-  const volBtn = h('button', { type: 'button', class: 'dx-volbtn', title: 'Volume', 'aria-label': 'Volume' });
-  const volPop = h('span', { class: 'dx-volpop' }, masterVol);
+  const masterVol = h('input', { type: 'range', class: 'dx-master', min: -40, max: 6, step: 1, value: engine.volumeDb, 'aria-label': 'Master volume', title: 'Volume (- / +)' });
+  const volBtn = h('button', { type: 'button', class: 'dx-volbtn', 'aria-label': 'Mute' });
+  const volPop = h('span', { class: 'dx-volpop', id: `dx-vol-${Math.random().toString(36).slice(2, 8)}` }, masterVol);
   const volBox = h('span', { class: 'dx-volbox' }, volBtn, volPop);
+  volBtn.setAttribute('aria-controls', volPop.id);
   let volMuted = false;
   const volIcon = () => {
     const off = volMuted || engine.volumeDb <= -40, waves = off ? '<path d="M14 7.5l4 5m0-5l-4 5"/>' : engine.volumeDb > -12 ? '<path d="M13.5 7.5a3.5 3.5 0 0 1 0 5M15.5 5a7 7 0 0 1 0 10"/>' : '<path d="M13.5 7.5a3.5 3.5 0 0 1 0 5"/>';
     volBtn.innerHTML = `<svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 7.5h3l4-3.5v12l-4-3.5h-3z" fill="currentColor"/>${waves}</svg>`;
-    volBtn.title = `Volume ${volMuted ? 'muted' : `${engine.volumeDb} dB`}`;
+    volBtn.title = `${volMuted ? 'Unmute' : 'Mute'} (M) · volume ${volMuted ? 'muted' : `${engine.volumeDb} dB`} (- / +)`;
+    if (compactVol()) { volBtn.removeAttribute('aria-pressed'); volBtn.setAttribute('aria-label', 'Volume'); volBtn.setAttribute('aria-expanded', String(volBox.classList.contains('open'))); }
+    else { volBtn.removeAttribute('aria-expanded'); volBtn.setAttribute('aria-label', 'Mute'); volBtn.setAttribute('aria-pressed', String(volMuted)); }
   };
+  const compactVol = () => getComputedStyle(volPop).position === 'absolute';
+  const openVolPop = open => { volBox.classList.toggle('open', open); volIcon(); };
   const applyVol = () => { engine.setMasterVolume(volMuted ? -60 : Number(masterVol.value)); if (!volMuted) engine.volumeDb = Number(masterVol.value); volIcon(); };
-  masterVol.addEventListener('input', () => {
+  const setVol = db => {
+    masterVol.value = clamp(db, -40, 6); paint(masterVol);
     volMuted = false; applyVol();
     try { localStorage.setItem(MASTER_DB_KEY, masterVol.value); } catch (e) { /* private mode */ }
-  });
+  };
+  const toggleMute = () => { volMuted = !volMuted; applyVol(); };
+  masterVol.addEventListener('input', () => setVol(Number(masterVol.value)));
   volBtn.addEventListener('click', e => {
     e.stopPropagation();
-    if (getComputedStyle(volPop).position === 'absolute') volBox.classList.toggle('open');   // compact: show/hide the slider
-    else { volMuted = !volMuted; applyVol(); }                                             // desktop: mute toggle
+    if (compactVol()) openVolPop(!volBox.classList.contains('open'));   // compact: show/hide the slider
+    else toggleMute();                                                   // desktop: mute toggle
   });
-  const closeVol = e => { if (!volBox.contains(e.target)) volBox.classList.remove('open'); };
-  document.addEventListener('pointerdown', closeVol);
+  const closePops = e => {
+    if (!volBox.contains(e.target) && volBox.classList.contains('open')) openVolPop(false);
+    if (!loopBox.contains(e.target)) openLoopPop(false);
+  };
+  document.addEventListener('pointerdown', closePops);
   volIcon();
   const posLabel = h('span', { class: 'dx-pos' }, '0:00.0');
   const playBtn = h('button', { type: 'button', class: 'dx-play', 'aria-label': 'Play', title: 'Play (Space)', onclick: () => engine.toggle() });
   playBtn.innerHTML = ICON_PLAY;
-  const seekBar = h('input', { type: 'range', class: 'dx-seek', min: 0, max: 1, step: 0.01, value: 0 });
+  const seekBar = h('input', { type: 'range', class: 'dx-seek', min: 0, max: 1, step: 0.01, value: 0, 'aria-label': 'Song position' });
   let dragging = false;
   seekBar.addEventListener('input', () => { dragging = true; });
   seekBar.addEventListener('change', () => { dragging = false; engine.seek(Number(seekBar.value)); });
+  seekBar.addEventListener('keydown', e => {
+    const d = { ArrowLeft: -5, ArrowDown: -5, ArrowRight: 5, ArrowUp: 5, PageDown: -30, PageUp: 30 }[e.key];
+    if (d === undefined) return;
+    e.preventDefault(); engine.seek(engine.position + d);
+  });
   // Speed: logarithmic slider, 0.25x..4x (1x in the middle of the travel), snapping to the common practice speeds.
   // Changes are applied once per frame while dragging; every track restarts in sync (AudioEngine.setRate).
   const speedU = r => Math.log(r / SPEED_MIN) / Math.log(SPEED_MAX / SPEED_MIN);
   const speedR = u => SPEED_MIN * Math.pow(SPEED_MAX / SPEED_MIN, u);
-  const speed = h('input', { type: 'range', class: 'dx-speed', min: 0, max: 1, step: 0.001, value: speedU(1), 'aria-label': 'Playback speed' });
-  const speedVal = h('span', { class: 'dx-speedval', title: 'Double-click to reset to 1×' }, '1×');
+  const speed = h('input', { type: 'range', class: 'dx-speed', min: 0, max: 1, step: 0.001, value: speedU(1), 'aria-label': 'Playback speed', title: 'Speed (S slower, F faster)' });
+  const speedVal = h('output', { class: 'dx-speedval' }, '1×');
+  const speedReset = h('button', { type: 'button', class: 'dx-speedreset off', disabled: '', title: 'Back to 1×', 'aria-label': 'Reset speed to 1×', onclick: () => setSpeed(1) }, '1×');
   let rateRaf = 0, wantRate = 1;
   const setSpeed = (r) => {
     wantRate = clamp(r, SPEED_MIN, SPEED_MAX);
     speed.value = speedU(wantRate); paint(speed);
     speedVal.textContent = `${+wantRate.toFixed(2)}×`;
     speed.setAttribute('aria-valuetext', speedVal.textContent);
+    speedReset.classList.toggle('off', Math.abs(wantRate - 1) < 1e-6); speedReset.disabled = Math.abs(wantRate - 1) < 1e-6;
     if (!rateRaf) rateRaf = requestAnimationFrame(() => { rateRaf = 0; engine.setRate(wantRate); });
   };
+  // S / F: the next practice speed down / up from wherever the slider is
+  const stepSpeed = dir => setSpeed(dir > 0 ? (SPEED_SNAPS.find(r => r > wantRate + 1e-6) ?? SPEED_MAX) : ([...SPEED_SNAPS].reverse().find(r => r < wantRate - 1e-6) ?? SPEED_MIN));
   speed.addEventListener('input', () => {
     const u = Number(speed.value), snap = SPEED_SNAPS.find(r => Math.abs(speedU(r) - u) < SPEED_SNAP_U);
     setSpeed(snap ?? speedR(u));
   });
-  let lastUp = 0;   // double-click / double-tap on the label resets to 1x (dblclick alone misses double-taps on iOS)
-  speedVal.addEventListener('pointerup', e => {
-    if (e.timeStamp - lastUp < 400) { setSpeed(1); lastUp = 0; } else lastUp = e.timeStamp;
-  });
-  const follow = h('button', { type: 'button', class: 'dx-follow', 'aria-pressed': 'true', title: 'Scroll the score with the music' }, 'Auto-scroll');
-  const loopBtn = h('button', { type: 'button', class: 'dx-loop', 'aria-pressed': 'false',
-    title: 'Loop the song, or a few bars: pick 1, 2, 4 or 8 bars, drag across the bar numbers, then drag the edges to change the range. L toggles, [ and ] move the range, Esc clears it.' }, 'Loop');
-  // loop length presets: on a wide screen inline next to Loop, on a phone in a popover opened by Loop
-  const presetBtns = LOOP_PRESETS.map(n => h('button', { type: 'button', class: 'dx-preset', 'data-bars': n, 'aria-pressed': 'false',
-    title: `Loop ${n} bar${n > 1 ? 's' : ''} from the playhead`, 'aria-label': `Loop ${n} bar${n > 1 ? 's' : ''}` }, String(n)));
-  const popAll = h('button', { type: 'button', class: 'dx-popitem dx-loopall' }, 'Whole song');
-  const popOff = h('button', { type: 'button', class: 'dx-popitem dx-loopoff' }, 'Off');
-  const presets = h('span', { class: 'dx-presets', role: 'group', 'aria-label': 'Loop length in bars' },
-    h('span', { class: 'dx-poptitle' }, 'Loop'), h('span', { class: 'dx-presetrow' }, ...presetBtns, h('span', { class: 'dx-presetunit' }, 'bars')), popAll, popOff);
-  const llText = h('span', { class: 'dx-lltext' });
-  const llPrev = h('button', { type: 'button', class: 'dx-llprev', title: 'Previous phrase ([ or ←)', 'aria-label': 'Move the loop back' }, '‹');
-  const llNext = h('button', { type: 'button', class: 'dx-llnext', title: 'Next phrase (] or →)', 'aria-label': 'Move the loop forward' }, '›');
-  const llClear = h('button', { type: 'button', class: 'dx-llclear', title: 'Stop looping these bars', 'aria-label': 'Stop looping' }, '×');
-  const loopLabel = h('span', { class: 'dx-looplabel', 'aria-live': 'polite', hidden: '' }, llPrev, llText, llNext, llClear);
+  const follow = h('button', { type: 'button', class: 'dx-follow', 'aria-pressed': 'true', title: 'Scroll the score along with the music' }, 'Follow');
+  const loopBtn = h('button', { type: 'button', class: 'dx-loop', 'aria-expanded': 'false', 'aria-haspopup': 'true', title: 'Loop: the whole song, or 1, 2, 4 or 8 bars' }, 'Loop: off');
+  // loop: one segmented control, Off | 1 | 2 | 4 | 8 bars | Song. Inline on a wide screen; on a phone in a popover opened by Loop.
+  const presetBtns = LOOP_PRESETS.map(n => h('button', { type: 'button', class: 'dx-preset', 'data-bars': n, role: 'radio', 'aria-checked': 'false', tabindex: '-1',
+    title: `Loop ${n} bar${n > 1 ? 's' : ''} from the playhead (↑ / ↓ change the length)`, 'aria-label': `${n} bar${n > 1 ? 's' : ''}` }, String(n)));
+  const popOff = h('button', { type: 'button', class: 'dx-preset dx-loopoff', role: 'radio', 'aria-checked': 'true', title: 'Loop off (L)' }, 'Off');
+  const popAll = h('button', { type: 'button', class: 'dx-preset dx-loopall', role: 'radio', 'aria-checked': 'false', tabindex: '-1', title: 'Loop the whole song' }, 'Song');
+  const loopRadios = [popOff, ...presetBtns, popAll];
+  const presets = h('span', { class: 'dx-presets', role: 'radiogroup', 'aria-label': 'Loop' },
+    h('span', { class: 'dx-poptitle', 'aria-hidden': 'true' }, 'Loop', kc('L')),
+    h('span', { class: 'dx-presetrow' }, popOff, ...presetBtns, h('span', { class: 'dx-presetunit' }, 'bars'), popAll));
+  // range label: always in the layout (hidden with visibility, so nothing moves when it appears), the bar numbers editable
+  const llA = h('input', { type: 'number', class: 'dx-lla', inputmode: 'numeric', 'aria-label': 'First bar of the loop', title: 'First bar of the loop' });
+  const llB = h('input', { type: 'number', class: 'dx-llb', inputmode: 'numeric', 'aria-label': 'Last bar of the loop', title: 'Last bar of the loop' });
+  const llLong = h('span', { class: 'dx-lllong' });   // the whole state as text, for screen readers
+  const llNote = h('span', { class: 'dx-llnote', 'aria-hidden': 'true' });
+  const llText = h('span', { class: 'dx-lltext' }, llLong, h('span', { class: 'dx-llword', 'aria-hidden': 'true' }, 'Bars'), llA, h('span', { 'aria-hidden': 'true' }, '–'), llB, llNote);
+  const llPrev = h('button', { type: 'button', class: 'dx-llprev', title: 'Previous phrase (← or [)', 'aria-label': 'Move the loop back' }, '‹');
+  const llNext = h('button', { type: 'button', class: 'dx-llnext', title: 'Next phrase (→ or ])', 'aria-label': 'Move the loop forward' }, '›');
+  const llClear = h('button', { type: 'button', class: 'dx-llclear', title: 'Stop looping these bars', 'aria-label': 'Stop looping these bars' },
+    h('span', { 'aria-hidden': 'true' }, '×'));
+  const loopLabel = h('span', { class: 'dx-looplabel off' }, llPrev, llText, llNext, llClear);
   const loopHint = h('span', { class: 'dx-loophint', role: 'status', hidden: '' });
-  const loopBox = h('span', { class: 'dx-loopbox' }, loopBtn, presets, loopLabel, loopHint);
-  const mixer = h('div', { class: 'dx-mixer' });
+  const loopBox = h('span', { class: 'dx-loopbox' }, loopBtn, presets, loopHint);
   const scoreBox = h('div', { class: 'dx-scorebox' });
-  const transport = h('div', { class: 'dx-transport' }, playBtn, posLabel, seekBar,
-    h('span', { class: 'dx-opts' }, h('label', { class: 'dx-speedbox' }, h('span', { class: 'dx-speedlbl' }, 'Speed'), speed, speedVal), loopBox, follow, volBox, status));
+  // what you hear: one of three (a radio group; arrow keys move inside it)
+  const segA = h('button', { type: 'button', class: 'dx-seg-a', role: 'radio', 'aria-checked': 'true', 'data-side': 'A', title: 'The drums from the recording (T swaps)' }, 'Real drums');
+  const segB = h('button', { type: 'button', class: 'dx-seg-b', role: 'radio', 'aria-checked': 'false', 'data-side': 'B', title: 'The transcription, played by a drum synth (T swaps)' }, 'Transcription');
+  const segN = h('button', { type: 'button', class: 'dx-seg-n', role: 'radio', 'aria-checked': 'false', 'data-side': 'none', title: 'The song without drums, louder: play along' }, 'No drums');
+  const seg = h('div', { class: 'dx-seg', role: 'radiogroup', 'aria-label': 'What you hear' }, segA, segB, segN);
+  const mixBtn = h('button', { type: 'button', class: 'dx-mixbtn', 'aria-expanded': 'false', title: 'Levels, blend, compare with the original, click track' });
+  mixBtn.innerHTML = `${ICON_MIX}<span>Mix</span>`;
+  const keysBtn = h('button', { type: 'button', class: 'dx-keysbtn', title: 'Keyboard shortcuts (?)', 'aria-label': 'Keyboard shortcuts' }, '?');
+  const transport = h('div', { class: 'dx-transport' },
+    h('div', { class: 'dx-main' }, playBtn, h('span', { class: 'dx-segbox' }, seg, kc('T')), posLabel, seekBar, volBox),
+    h('div', { class: 'dx-opts' },
+      h('span', { class: 'dx-speedbox' }, h('label', { class: 'dx-speedlbl' }, 'Speed', kc('S', 'F'), speed), speedVal, speedReset),
+      loopBox, follow, mixBtn, keysBtn, loopLabel, status));
   const abBox = h('div', { class: 'dx-abbox' });
-  root.append(transport, h('div', { class: 'dx-listen' }, abBox, mixer), ...(opts.beforeScore ? [opts.beforeScore] : []), scoreBox);
+  const mixer = h('div', { class: 'dx-mixer' });
+  const mixPanel = h('div', { class: 'dx-listen', id: `dx-mix-${Math.random().toString(36).slice(2, 8)}`, hidden: '' }, abBox, mixer);
+  mixBtn.setAttribute('aria-controls', mixPanel.id);
+  mixBtn.addEventListener('click', () => { mixPanel.hidden = !mixPanel.hidden; mixBtn.setAttribute('aria-expanded', String(!mixPanel.hidden)); });
+  // ? overlay: every shortcut, from SHORTCUTS
+  const keysDlg = h('dialog', { class: 'dx-keys', 'aria-labelledby': 'dx-keys-title' },
+    h('div', { class: 'dx-keyshead' }, h('h2', { id: 'dx-keys-title' }, 'Keyboard shortcuts'),
+      h('button', { type: 'button', class: 'ghost dx-keysclose', 'aria-label': 'Close', onclick: () => keysDlg.close() }, '×')),
+    h('dl', {}, ...SHORTCUTS.flatMap(([keys, what]) => [h('dt', {}, ...keys.map(k => h('kbd', {}, k))), h('dd', {}, what)])),
+    h('p', { class: 'dx-keysnote' }, 'Shortcuts pause while you type in a field. Editing hits works with the mouse or touch: click a cell.'));
+  keysDlg.addEventListener('click', e => { if (e.target === keysDlg) keysDlg.close(); });   // click on the backdrop
+  const showShortcuts = () => { if (!keysDlg.open) keysDlg.showModal(); };
+  keysBtn.addEventListener('click', showShortcuts);
+  // the transport sticks to the top of the window (desktop, tablet); a zero-height sentinel above it tells when it is
+  // stuck, to draw its shadow (a change of shadow only: nothing moves)
+  const sentinel = h('div', { class: 'dx-sentinel', 'aria-hidden': 'true' });
+  const coarse = matchMedia('(pointer: coarse)').matches;
+  const editBtn = h('button', { type: 'button', class: 'dx-editbtn', 'aria-pressed': 'false', title: 'Tap cells to add or remove hits' }, 'Edit hits');
+  const undoBtn = h('button', { type: 'button', class: 'dx-undo', disabled: '', title: 'Undo the last edit (Ctrl+Z)' }, 'Undo');
+  const scoreTools = h('div', { class: 'dx-scoretools' }, ...(opts.beforeScore ? [opts.beforeScore] : []), h('span', { class: 'dx-tools' }, ...(coarse ? [editBtn] : []), undoBtn));
+  root.append(sentinel, transport, mixPanel, scoreTools, scoreBox, keysDlg);
+  const stuckIO = typeof IntersectionObserver !== 'undefined' ? new IntersectionObserver(([e]) => {
+    transport.classList.toggle('stuck', !e.isIntersecting && e.boundingClientRect.top < 0);
+  }) : null;
+  stuckIO?.observe(sentinel);
 
   // save: debounced POST of the full hit list (the server owns exports)
-  let saveTimer = null;
+  let saveTimer = null, statusTimer = 0;
   const save = () => {
     clearTimeout(saveTimer);
     saveTimer = setTimeout(async () => {
@@ -985,15 +1148,18 @@ export async function createPlayer(root, opts) {
           const r = await fetch(opts.saveUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ hits }) });
           if (!r.ok) throw new Error(`HTTP ${r.status}`);
         }
-        status.textContent = 'saved';
+        status.textContent = 'Saved'; clearTimeout(statusTimer); statusTimer = setTimeout(() => { status.textContent = ''; }, 2000);
       } catch (e) { status.textContent = `save failed: ${e.message}`; }
     }, 400);
   };
   const score = new Score(scoreBox, {
     onSeek: t => engine.seek(t),
-    onEdit: (hs) => { hits = hs; synth.setHits(hits); status.textContent = 'editing...'; save(); },
+    onEdit: (hs) => { hits = hs; synth.setHits(hits); undoBtn.disabled = !score.history.length; save(); },
   });
   follow.addEventListener('click', () => { score.follow = !score.follow; follow.setAttribute('aria-pressed', String(score.follow)); });
+  score.editable = !coarse;   // touch: a tap seeks until Edit hits is on
+  editBtn.addEventListener('click', () => { score.editable = !score.editable; editBtn.setAttribute('aria-pressed', String(score.editable)); scoreBox.classList.toggle('editing', score.editable); });
+  undoBtn.addEventListener('click', () => score.undo());
   // follow-scroll keeps the current row clear of a sticky (top) or fixed (bottom) transport bar
   score.scrollInsets = () => {
     const cs = getComputedStyle(transport), r = transport.getBoundingClientRect();
@@ -1001,8 +1167,10 @@ export async function createPlayer(root, opts) {
     return cs.position === 'sticky' ? [r.height + (parseFloat(cs.top) || 0), 0] : [0, 0];
   };
 
-  // loop: the whole song, or the bar range selected in the score (selecting one turns looping on)
-  let loopOn = false, loopRange = null, hintTimer = 0, hintShown = false;
+  // loop: the whole song, or the bar range selected in the score (selecting one turns looping on).
+  // A move or resize asked for while a range plays is queued: the current pass finishes and the next one starts on
+  // the new range, at the old range's end (see the 'wrap' listener below).
+  let loopOn = false, loopRange = null, queued = null, wasAll = false, hintTimer = 0, hintShown = false;
   const bl = b => score.barLabel(b) || 'pickup';
   const showHint = text => {
     loopHint.textContent = text; loopHint.hidden = false;
@@ -1017,30 +1185,51 @@ export async function createPlayer(root, opts) {
     else if (!hintShown) showHint('Tip: pick 1, 2, 4 or 8 bars, or drag across the bar numbers');
     hintShown = true;
   };
-  const applyLoop = () => {
-    engine.setLoop(loopOn ? (loopRange || { a: 0, b: engine.duration }) : null);
-    loopBtn.setAttribute('aria-pressed', String(loopOn));
+  const nBars = r => r ? score.barNums.indexOf(r[1]) - score.barNums.indexOf(r[0]) + 1 : 0;
+  const barsText = r => r[1] > r[0] ? `${bl(r[0])}–${bl(r[1])}` : bl(r[0]);
+  // syncEngine false: only the controls (the engine's loop was already set, e.g. by a queued wrap)
+  const applyLoop = (syncEngine = true) => {
+    if (syncEngine) engine.setLoop(loopOn ? (loopRange || { a: 0, b: engine.duration }) : null);
     const r = loopRange?.bars;
-    loopBtn.textContent = loopOn && !r ? 'Loop all' : 'Loop';
-    const n = r && loopOn ? score.barNums.indexOf(r[1]) - score.barNums.indexOf(r[0]) + 1 : 0;
-    for (const b of presetBtns) b.setAttribute('aria-pressed', String(Number(b.dataset.bars) === n));
-    popAll.setAttribute('aria-pressed', String(loopOn && !r)); popOff.setAttribute('aria-pressed', String(!loopOn));
-    loopLabel.hidden = !(loopOn && r);
-    if (loopOn && r) {
-      const bars = r[1] > r[0] ? `${bl(r[0])}–${bl(r[1])}` : bl(r[0]), unit = r[1] > r[0] ? 'bars' : 'bar';
-      llText.replaceChildren(h('span', { class: 'dx-lllong' }, `Looping ${unit} ${bars}`), h('span', { class: 'dx-llshort' }, `${unit[0].toUpperCase()}${unit.slice(1)} ${bars}`));
+    const n = r && loopOn ? nBars(r) : 0;
+    // the radio that matches the state; a dragged range of another length checks none
+    const on = !loopOn ? popOff : !r ? popAll : presetBtns.find(b => Number(b.dataset.bars) === n) || null;
+    for (const b of loopRadios) { b.setAttribute('aria-checked', String(b === on)); b.tabIndex = b === (on || popOff) ? 0 : -1; }
+    loopBtn.textContent = `Loop: ${!loopOn ? 'off' : !r ? 'song' : `${n} bar${n > 1 ? 's' : ''}`}`;
+    const show = !!(loopOn && r);
+    loopLabel.classList.toggle('off', !show);
+    for (const b of [llA, llB, llPrev, llNext, llClear]) b.disabled = !show;
+    if (show) {
+      const unit = r[1] > r[0] ? 'bars' : 'bar', num = b => Number(score.barLabel(b) || 0), N = score.barNums;
+      llLong.textContent = `Looping ${unit} ${barsText(r)}${queued ? ` → next ${barsText(queued)}` : ''}`;
+      for (const [inp, b] of [[llA, r[0]], [llB, r[1]]]) {
+        if (document.activeElement !== inp) inp.value = num(b);
+        inp.min = num(N[0]); inp.max = num(N[N.length - 1]);
+      }
+      llNote.textContent = queued ? `→ ${barsText(queued)}` : '';
     }
+    loopLabel.classList.toggle('queued', !!queued);
     root.dataset.loop = loopOn ? 'on' : 'off';
   };
-  const setLoopOn = on => { loopOn = on; applyLoop(); if (on) maybeHint(); };
+  const setQueued = bars => {
+    queued = bars && String(bars) !== String(score.loopBars) ? bars : null;
+    score.setQueuedBars(queued); applyLoop(false);
+  };
+  const setLoopOn = on => { loopOn = on; if (!on) { queued = null; score.setQueuedBars(null); } applyLoop(); if (on) maybeHint(); };
+  // stop looping the selected bars: back to whole-song looping if that was on before the range, else off
+  const clearRange = () => { queued = null; score.setQueuedBars(null); loopRange = null; score.setLoopBars(null, false); setLoopOn(wasAll); };
+  score.onBandClick = clearRange;
   const compactLoop = () => getComputedStyle(presets).position === 'absolute';   // phone: presets live in a popover
-  loopBtn.addEventListener('click', e => {
-    if (compactLoop()) { e.stopPropagation(); loopBox.classList.toggle('open'); }
-    else setLoopOn(!loopOn);
+  const openLoopPop = open => { loopBox.classList.toggle('open', open); loopBtn.setAttribute('aria-expanded', String(open)); };
+  loopBtn.addEventListener('click', e => { e.stopPropagation(); openLoopPop(!loopBox.classList.contains('open')); if (loopBox.classList.contains('open')) (loopRadios.find(b => b.tabIndex === 0) || popOff).focus(); });
+  presets.addEventListener('keydown', e => {   // radio group: arrows move the choice
+    const k = e.key;
+    if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(k) || byPointer(presets)) return;
+    e.preventDefault();
+    const i = Math.max(0, loopRadios.indexOf(document.activeElement)), j = clamp(i + (k === 'ArrowRight' || k === 'ArrowDown' ? 1 : -1), 0, loopRadios.length - 1);
+    loopRadios[j].click(); loopRadios[j].focus();
   });
-  const closeLoopPop = e => { if (!loopBox.contains(e.target)) loopBox.classList.remove('open'); };
-  document.addEventListener('pointerdown', closeLoopPop);
-  // n bars from the bar under the playhead (from the current range's start while the playhead is inside it)
+  // n bars from the bar under the playhead (from the current range's start while the playhead is inside it). Immediate.
   const loopPreset = n => {
     const B = score.barNums || [];
     if (!B.length) return;
@@ -1048,29 +1237,81 @@ export async function createPlayer(root, opts) {
     let i = Math.max(0, B.indexOf(inRange ? loopRange.bars[0] : score.barAtTime(pos)));
     if (B[i] < score.bar1 && i + 1 < B.length) i++;   // not from the pickup
     i = Math.min(i, B.length - n < 0 ? 0 : B.length - n);
+    setQueued(null);
     score.setLoopBars([B[i], B[Math.min(B.length - 1, i + n - 1)]], true);
-    if (!engine.playing) engine.play();
   };
-  // shift the range by its own length (next / previous phrase), stopping at the song's ends
+  const ranging = () => engine.playing && loopOn && loopRange;   // a range is playing: moves wait for the end of the pass
+  const shifted = (r, dir) => {
+    const B = score.barNums, i0 = B.indexOf(r[0]), n = B.indexOf(r[1]) - i0 + 1, i = clamp(i0 + dir * n, 0, Math.max(0, B.length - n));
+    return [B[i], B[i + n - 1]];
+  };
+  const resized = (r, n) => {
+    const B = score.barNums, i = Math.max(0, Math.min(B.indexOf(r[0]), B.length - n));
+    return [B[i], B[Math.min(B.length - 1, i + n - 1)]];
+  };
+  // ← / → / [ / ]: shift the range by its own length (next / previous phrase), stopping at the song's ends
   const moveLoop = dir => {
-    const B = score.barNums || [], r = score.loopBars;
-    if (!r || !B.length) return;
-    const i0 = B.indexOf(r[0]), n = B.indexOf(r[1]) - i0 + 1, i = clamp(i0 + dir * n, 0, Math.max(0, B.length - n));
-    if (i !== i0) score.setLoopBars([B[i], B[i + n - 1]], true);
+    const r = score.loopBars;
+    if (!r || !score.barNums?.length) return;
+    if (ranging()) return setQueued(shifted(queued || r, dir));
+    const nb = shifted(r, dir);
+    if (String(nb) !== String(r)) score.setLoopBars(nb, true);
   };
-  for (const b of presetBtns) b.addEventListener('click', () => { loopPreset(Number(b.dataset.bars)); loopBox.classList.remove('open'); });
-  popAll.addEventListener('click', () => { loopRange = null; score.setLoopBars(null, false); setLoopOn(true); loopBox.classList.remove('open'); });
-  popOff.addEventListener('click', () => { setLoopOn(false); loopBox.classList.remove('open'); });
+  // ↑ / ↓: next longer / shorter preset length, same start. Without a range: a 1-bar loop from the playhead.
+  const sizeLoop = dir => {
+    const r = queued || score.loopBars;
+    if (!r) return loopPreset(1);
+    const n = nBars(r), next = dir > 0 ? LOOP_PRESETS.find(p => p > n) : [...LOOP_PRESETS].reverse().find(p => p < n);
+    if (!next) return;
+    if (ranging()) return setQueued(resized(r, next));
+    score.setLoopBars(resized(r, next), true);
+  };
+  // without a range, ← / → step one bar
+  const seekBar1 = dir => {
+    const C = score.cells, B = score.barNums;
+    if (!C.length) return;
+    const pos = engine.position, cur = score.barAtTime(pos), start = C.find(c => c.bar === cur).t;
+    const i = B.indexOf(cur) + (dir > 0 ? 1 : (pos - start > 0.25 ? 0 : -1));   // ← inside a bar: to its start first
+    const target = B[clamp(i, 0, B.length - 1)];
+    engine.seek(C.find(c => c.bar === target).t);
+  };
+  // a queued range takes over at the wrap the engine has just scheduled (at the old range's end): the restart it
+  // scheduled there is replaced by one at the new range's start, at the same context time, so every source and the
+  // synth (which listens for 'reanchor') switch on the same sample
+  engine.on((type, d) => {
+    if (type !== 'wrap' || !queued || !loopOn || !loopRange) return;
+    const bars = queued;
+    queued = null; score.setQueuedBars(null);
+    score.setLoopBars(bars, false);
+    const r = score.loopRange();
+    loopRange = r;
+    engine.loop = { a: r.a, b: r.b };
+    engine._restartAt({ ctx: d.when, pos: r.a, rate: engine.rate, wrap: true });
+    applyLoop(false);
+  });
+  for (const b of presetBtns) b.addEventListener('click', () => loopPreset(Number(b.dataset.bars)));
+  popAll.addEventListener('click', () => { queued = null; score.setQueuedBars(null); loopRange = null; score.setLoopBars(null, false); setLoopOn(true); });
+  popOff.addEventListener('click', () => setLoopOn(false));
+  // phone popover: a pointer choice closes it (arrow keys inside it keep it open)
+  for (const b of loopRadios) b.addEventListener('pointerup', () => { if (loopBox.classList.contains('open')) setTimeout(() => openLoopPop(false), 0); });
   llPrev.addEventListener('click', () => moveLoop(-1));
   llNext.addEventListener('click', () => moveLoop(1));
-  llClear.addEventListener('click', () => { loopRange = null; score.setLoopBars(null, false); setLoopOn(false); });
+  llClear.addEventListener('click', clearRange);
+  // typed bar numbers (display numbers: the pickup is 0) set the range at once
+  const fromInputs = () => {
+    const N = score.barNums, bar = v => N[clamp(N.indexOf(score.bar1) + Math.round(Number(v)) - 1, 0, N.length - 1)];
+    const a = bar(llA.value), b = bar(llB.value);
+    if (a != null && b != null) { setQueued(null); score.setLoopBars([a, b], true); }
+  };
+  for (const inp of [llA, llB]) inp.addEventListener('change', fromInputs);
   score.onLoopSelect = r => {
-    loopRange = r;
+    if (r && !loopRange) wasAll = loopOn;
+    loopRange = r; queued = null; score.setQueuedBars(null);
     if (r) {
       const pos = engine.position;
       if (pos < r.a || pos >= r.b) engine.seek(r.a);
       setLoopOn(true);
-    } else applyLoop();
+    } else setLoopOn(wasAll);
   };
   applyLoop();
 
@@ -1078,6 +1319,10 @@ export async function createPlayer(root, opts) {
   const synthDef = tracks.find(t => t.id === 'synth');
   for (const t of tracks) if (t.id !== 'synth') engine.addBus(t.id, t.db, t.muted);
   const synth = new Synth(engine, { db: synthDef?.db ?? -6, muted: synthDef?.muted ?? false });
+  // click track on the grid's beats (louder on the downbeat), off until switched on in the mix panel
+  const click = new Synth(engine, { busId: 'click', db: -8 });
+  let clickOn = false;
+  const clickHits = () => clickOn ? score.cells.filter(c => c.sub === 0).map(c => ({ t: c.t, lane: 'CK', vel: c.beat === 0 ? 127 : 90 })) : [];
 
   // A/B crossfade between drum stem and transcription: an extra GainNode after each track's own
   // volume/mute gain, so sources keep running (no gap, no restart) and sync is untouched.
@@ -1091,38 +1336,44 @@ export async function createPlayer(root, opts) {
     xf[id] = new GainNode(engine.ctx, { gain: id === 'drums' ? 1 : 0 });
     t.gain.disconnect(); t.gain.connect(xf[id]); xf[id].connect(stemsBus);
   }
-  for (const t of engine.tracks.values()) if (t.id !== 'drums' && t.id !== 'synth' && t.id !== 'mix') { t.gain.disconnect(); t.gain.connect(stemsBus); }
-  let xfPos = 0;   // 0 = drum stem only, 1 = transcription only
+  // "No drums" lifts the backing track to 0 dB (it sits at -18 dB under the drums otherwise)
+  const lift = new GainNode(engine.ctx, { gain: 1 });
+  lift.connect(stemsBus);
+  for (const t of engine.tracks.values()) if (t.id !== 'drums' && t.id !== 'synth' && t.id !== 'mix') { t.gain.disconnect(); t.gain.connect(t.id === 'no_drums' ? lift : stemsBus); }
+  let xfPos = 0, noDrums = false;   // xfPos 0 = drum stem only, 1 = transcription only; noDrums: neither, backing lifted
   const xfSlider = h('input', { type: 'range', min: 0, max: 1, step: 0.01, value: 0, class: 'dx-xfade', 'aria-label': 'Blend between the real drums and the transcription' });
-  const segA = h('button', { type: 'button', class: 'dx-seg-a', 'aria-pressed': 'true' }, 'Real drums');
-  const segB = h('button', { type: 'button', class: 'dx-seg-b', 'aria-pressed': 'false' }, 'Transcription');
   const hearing = h('span', { class: 'dx-hearing', 'aria-live': 'polite' });
   let drumsDb = 0;  // overall Drums volume, scales stem and transcription together
   const drumsVol = h('input', { type: 'range', min: -40, max: 6, step: 1, value: 0, class: 'dx-vol dx-vol-drumsgroup', 'aria-label': 'Drums volume' });
   const drumsVal = h('span', { class: 'dx-db' }, '0 dB');
-  const setXfade = (x, ramp = 0.005) => {
+  const ramp = (p, g, r) => { const now = engine.ctx.currentTime; p.cancelScheduledValues(now); p.setValueAtTime(p.value, now); p.linearRampToValueAtTime(g, now + r); };
+  const setXfade = (x, rampS = 0.005) => {
     xfPos = clamp(Number(x), 0, 1);
-    const now = engine.ctx.currentTime, a = Math.cos(xfPos * Math.PI / 2), b = Math.sin(xfPos * Math.PI / 2), v = dbToGain(drumsDb);
-    for (const [id, g] of [['drums', a * v], ['synth', b * v]]) {   // equal power; 5 ms ramp avoids clicks
-      const p = xf[id].gain; p.cancelScheduledValues(now); p.setValueAtTime(p.value, now); p.linearRampToValueAtTime(g < 1e-4 ? 0 : g, now + ramp);
-    }
+    const a = Math.cos(xfPos * Math.PI / 2), b = Math.sin(xfPos * Math.PI / 2), v = noDrums || drumsDb <= -40 ? 0 : dbToGain(drumsDb);
+    for (const [id, g] of [['drums', a * v], ['synth', b * v]]) ramp(xf[id].gain, g < 1e-4 ? 0 : g, rampS);   // equal power; 5 ms ramp avoids clicks
+    const bk = engine.tracks.get('no_drums');
+    ramp(lift.gain, noDrums && bk ? dbToGain(Math.max(0, -bk.db)) : 1, rampS);
     xfSlider.value = xfPos; paint(xfSlider);
-    const side = xfPos <= 0.02 ? 'A' : xfPos >= 0.98 ? 'B' : 'mix';
-    hearing.textContent = side === 'A' ? 'Hearing the real drums' : side === 'B' ? 'Hearing the transcription'
+    const side = noDrums ? 'none' : xfPos <= 0.02 ? 'A' : xfPos >= 0.98 ? 'B' : 'mix';
+    hearing.textContent = side === 'none' ? 'Hearing the song without drums' : side === 'A' ? 'Hearing the real drums' : side === 'B' ? 'Hearing the transcription'
       : `${Math.round(100 * a * a)}% real · ${Math.round(100 * b * b)}% transcription`;
     hearing.dataset.side = side;
-    segA.setAttribute('aria-pressed', String(side === 'A')); segB.setAttribute('aria-pressed', String(side === 'B'));
+    for (const s of [segA, segB, segN]) { const on = s.dataset.side === side; s.setAttribute('aria-checked', String(on)); s.tabIndex = on || (side === 'mix' && s === segA) ? 0 : -1; }
     root.dataset.ab = side;
   };
-  const flipAB = () => setXfade(xfPos < 0.5 ? 1 : 0);
-  xfSlider.addEventListener('input', () => setXfade(xfSlider.value, 0.02));
-  segA.addEventListener('click', () => setXfade(0));
-  segB.addEventListener('click', () => setXfade(1));
-  drumsVol.addEventListener('input', () => { drumsDb = Number(drumsVol.value); drumsVal.textContent = `${drumsDb} dB`; setXfade(xfPos, 0.02); });
-  abBox.append(
-    h('div', { class: 'dx-abtop' }, h('div', { class: 'dx-seg', role: 'group', 'aria-label': 'What you hear' }, segA, segB),
-      h('span', { class: 'dx-abhint' }, h('kbd', {}, 'T'), ' swaps')),
-    h('div', { class: 'dx-blend' }, h('span', { class: 'dx-blendlbl' }, 'Blend'), xfSlider), hearing);
+  const setSide = side => { noDrums = side === 'none'; setXfade(side === 'B' ? 1 : side === 'A' ? 0 : xfPos); };
+  const flipAB = () => { if (noDrums) setSide('A'); else setXfade(xfPos < 0.5 ? 1 : 0); };
+  xfSlider.addEventListener('input', () => { noDrums = false; setXfade(xfSlider.value, 0.02); });
+  for (const s of [segA, segB, segN]) s.addEventListener('click', () => setSide(s.dataset.side));
+  seg.addEventListener('keydown', e => {   // radio group: arrows move the choice
+    const k = e.key, segs = [segA, segB, segN];
+    if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(k) || byPointer(seg)) return;
+    e.preventDefault();
+    const i = Math.max(0, segs.indexOf(document.activeElement)), j = (i + (k === 'ArrowRight' || k === 'ArrowDown' ? 1 : 2)) % 3;
+    setSide(segs[j].dataset.side); segs[j].focus();
+  });
+  drumsVol.addEventListener('input', () => { drumsDb = Number(drumsVol.value); drumsVal.textContent = drumsDb <= -40 ? 'off' : `${drumsDb} dB`; setXfade(xfPos, 0.02); });
+  abBox.append(h('div', { class: 'dx-blend' }, h('span', { class: 'dx-blendlbl' }, 'Blend'), xfSlider), hearing);
 
   // mixer: drums (stem and transcription together), backing track, and the original for comparison
   const row = (name, sub, ...kids) => h('div', { class: 'dx-mrow' }, h('span', { class: 'dx-name' }, name, ...(sub ? [h('small', {}, sub)] : [])), ...kids);
@@ -1130,10 +1381,10 @@ export async function createPlayer(root, opts) {
   for (const t of tracks) {
     if (t.id === 'drums' || t.id === 'synth' || t.id === 'mix') continue;
     const vol = h('input', { type: 'range', min: -40, max: 6, step: 1, value: t.db, class: `dx-vol dx-vol-${t.id}`, 'aria-label': `${t.label} volume` });
-    const mute = h('button', { type: 'button', class: `dx-mute dx-mute-${t.id}`, 'aria-pressed': String(!!t.muted), title: 'Mute', 'aria-label': `Mute ${t.label}` }, 'M');
+    const mute = h('button', { type: 'button', class: `dx-mute dx-mute-${t.id}`, 'aria-pressed': String(!!t.muted), title: `Mute ${t.label.toLowerCase()}`, 'aria-label': `Mute ${t.label}` }, 'M');
     const val = h('span', { class: 'dx-db' }, `${t.db} dB`);
     const r = row(t.label, t.sub || '', mute, vol, val);
-    vol.addEventListener('input', () => { engine.setVolume(t.id, Number(vol.value)); val.textContent = `${vol.value} dB`; });
+    vol.addEventListener('input', () => { engine.setVolume(t.id, Number(vol.value)); val.textContent = `${vol.value} dB`; if (noDrums) setXfade(xfPos, 0.02); });
     mute.addEventListener('click', () => {
       const m = mute.getAttribute('aria-pressed') !== 'true';
       mute.setAttribute('aria-pressed', String(m)); r.classList.toggle('muted', m); engine.setMute(t.id, m);
@@ -1141,19 +1392,24 @@ export async function createPlayer(root, opts) {
     r.classList.toggle('muted', !!t.muted);
     mixer.append(r);
   }
+  const switchBtn = (cls, label, title) => h('button', { type: 'button', class: `dx-compare ${cls}`, role: 'switch', 'aria-checked': 'false', title }, h('span', { class: 'dx-switch' }), label);
   const mixDef = tracks.find(t => t.id === 'mix');
   let comparing = false;
-  const compare = h('button', { type: 'button', class: 'dx-compare dx-mute-mix', role: 'switch', 'aria-checked': 'false',
-    title: 'Hear the untouched original recording instead of the separated tracks' }, h('span', { class: 'dx-switch' }), 'Compare with original');
+  const compare = switchBtn('dx-mute-mix', 'Compare with original', 'Hear the untouched original recording instead of the separated tracks');
   const setCompare = on => {
     comparing = on;
     compare.setAttribute('aria-checked', String(on)); root.dataset.compare = on ? 'on' : 'off';
+    for (const e of [abBox, ...mixer.querySelectorAll('.dx-mrow:not(.dx-comparerow)')]) e.inert = on;
     engine.setMute('mix', !on);
-    const now = engine.ctx.currentTime, g = stemsBus.gain;
-    g.cancelScheduledValues(now); g.setValueAtTime(g.value, now); g.linearRampToValueAtTime(on ? 0 : 1, now + 0.01);
+    ramp(stemsBus.gain, on ? 0 : 1, 0.01);
     if (on && mixDef?.lazy && opts.stems.mix) engine.load([stemSrc('mix')]);   // fetch on first use
   };
-  if (mixDef && opts.stems.mix) { compare.addEventListener('click', () => setCompare(!comparing)); mixer.append(h('div', { class: 'dx-mrow dx-comparerow' }, compare)); }
+  const clickBtn = switchBtn('dx-click', 'Click on the beat', 'A metronome click on every beat of the grid, louder on the downbeat');
+  const setClick = on => { clickOn = on; clickBtn.setAttribute('aria-checked', String(on)); click.setHits(clickHits()); };
+  clickBtn.addEventListener('click', () => setClick(!clickOn));
+  const switches = h('div', { class: 'dx-mrow dx-comparerow' }, clickBtn);
+  if (mixDef && opts.stems.mix) { compare.addEventListener('click', () => setCompare(!comparing)); switches.prepend(compare); }
+  mixer.append(switches);
   setXfade(0);
   const eager = tracks.filter(t => t.id !== 'synth' && opts.stems[t.id] && !(t.lazy && t.muted));
   status.textContent = 'loading audio...';
@@ -1179,34 +1435,81 @@ export async function createPlayer(root, opts) {
   });
   root.addEventListener('input', e => { if (e.target.type === 'range') paint(e.target); });
   root.querySelectorAll('input[type=range]').forEach(paint);
+  // Display clock: the audible position, extrapolated with performance.now() at the playback rate and pulled
+  // gently (15 % per frame) toward each new reading of the audio clock, which advances in audio-callback steps.
+  // A large difference (seek, loop wrap, rate change) snaps.
+  let sm = null;
+  const smoothPos = () => {
+    const raw = engine.audiblePosition(), now = performance.now();
+    if (!engine.playing) { sm = null; return raw; }
+    if (!sm) { sm = { pos: raw, t: now }; return raw; }
+    let p = sm.pos + (now - sm.t) / 1000 * engine.rate;
+    const err = raw - p;
+    p = Math.abs(err) > 0.04 * Math.max(1, engine.rate) ? raw : p + 0.15 * err;
+    sm = { pos: p, t: now };
+    return clamp(p, 0, engine.duration);
+  };
   let raf = 0;
   const frame = () => {
     engine.checkEnded();
-    const pos = engine.audiblePosition();
+    const pos = smoothPos();
     score.update(pos);
     posLabel.textContent = `${fmt(pos)} / ${fmt(engine.duration)}`;
-    if (!dragging) { seekBar.value = pos; paint(seekBar); }
+    if (!dragging) { seekBar.value = pos; paint(seekBar); seekBar.setAttribute('aria-valuetext', fmt(pos)); }
     raf = requestAnimationFrame(frame);
   };
   raf = requestAnimationFrame(frame);
+  // Keyboard (see SHORTCUTS). Off while typing in a text field or a select. Space always plays / pauses, also when a
+  // button has focus (its default action is cancelled), except a button reached with Tab, which Space presses.
   const onKey = e => {
-    const typing = /INPUT|SELECT|TEXTAREA|BUTTON/.test(document.activeElement?.tagName) && !(document.activeElement?.type === 'range' || document.activeElement?.type === 'checkbox');
-    if (e.code === 'Space' && !/INPUT|SELECT|TEXTAREA|BUTTON/.test(document.activeElement?.tagName)) { e.preventDefault(); engine.toggle(); }
-    else if (e.code === 'KeyT' && !e.ctrlKey && !e.metaKey && !e.altKey && !typing) { e.preventDefault(); flipAB(); }
-    else if (e.code === 'KeyL' && !e.ctrlKey && !e.metaKey && !e.altKey && !typing) { e.preventDefault(); setLoopOn(!loopOn); }
-    else if (e.code === 'Escape' && score.loopBars) { score.clearLoop(); }
-    else if ((e.key === '[' || e.key === ']') && !e.ctrlKey && !e.metaKey && !/SELECT|TEXTAREA/.test(document.activeElement?.tagName) && !(document.activeElement?.tagName === 'INPUT' && !/range|checkbox/.test(document.activeElement.type)) && score.loopBars) { e.preventDefault(); moveLoop(e.key === ']' ? 1 : -1); }
-    else if ((e.code === 'ArrowLeft' || e.code === 'ArrowRight') && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && score.loopBars && loopOn
-             && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName)) { e.preventDefault(); moveLoop(e.code === 'ArrowRight' ? 1 : -1); }
+    if (e.defaultPrevented || !root.isConnected) return;
+    const ae = document.activeElement, tag = ae?.tagName;
+    if (ae?.isContentEditable || tag === 'TEXTAREA' || tag === 'SELECT' || (tag === 'INPUT' && !/^(range|checkbox|radio|button)$/.test(ae.type))) return;
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'z' && score.history.length) { e.preventDefault(); score.undo(); return; }
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (keysDlg.open) { if (e.key === '?') { e.preventDefault(); keysDlg.close(); } return; }
+    if (ae?.closest?.('details[open] .menu-pop, dialog[open]')) return;   // an open menu or dialog elsewhere owns the keys
+    const onRange = ae?.type === 'range';   // arrows, Home on a focused slider move the slider
+    const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+    switch (k) {
+      case ' ':
+        if (kbdNav && /^(BUTTON|SUMMARY|A)$/.test(tag)) return;   // keyboard user pressing a control
+        engine.toggle(); break;
+      case 't': flipAB(); break;
+      case 'l': setLoopOn(!loopOn); break;
+      case 'f': stepSpeed(1); break;
+      case 's': stepSpeed(-1); break;
+      case 'm': toggleMute(); break;
+      case '+': case '=': setVol(Number(masterVol.value) + VOL_STEP); break;
+      case '-': case '_': setVol(Number(masterVol.value) - VOL_STEP); break;
+      case '?': showShortcuts(); break;
+      case '[': case ']': if (!score.loopBars) return; moveLoop(k === ']' ? 1 : -1); break;
+      case 'ArrowLeft': case 'ArrowRight':
+        if (onRange || e.shiftKey) return;
+        if (score.loopBars) moveLoop(k === 'ArrowRight' ? 1 : -1); else seekBar1(k === 'ArrowRight' ? 1 : -1);
+        break;
+      case 'ArrowUp': case 'ArrowDown': if (onRange || e.shiftKey) return; sizeLoop(k === 'ArrowUp' ? 1 : -1); break;
+      case '0': case 'Home': if (onRange) return; engine.seek(loopOn && loopRange ? loopRange.a : 0); break;
+      case 'Escape':   // the topmost thing first: a popover, a waiting loop move, the range
+        if (loopBox.classList.contains('open')) { openLoopPop(false); loopBtn.focus(); }
+        else if (volBox.classList.contains('open')) { openVolPop(false); volBtn.focus(); }
+        else if (queued) setQueued(null);
+        else if (score.loopBars) clearRange();
+        else return;
+        break;
+      default: return;
+    }
+    e.preventDefault();
   };
   document.addEventListener('keydown', onKey);
 
   return {
-    engine, synth, score, waveform, loadMs, get masterDb() { return engine.volumeDb; }, setXfade, flipAB, setCompare, setSpeed, get speed() { return wantRate; }, get xfade() { return xfPos; }, xfGain: xf, get drumsDb() { return drumsDb; },
-    get hits() { return hits; },
-    setGrid(cells) { score.setGrid(cells); score.setHits(hits); if (loopRange) { loopRange = score.loopRange(); applyLoop(); } },   // settings change: audio untouched
-    setLoop(on) { setLoopOn(on); }, setLoopBars(bars) { score.setLoopBars(bars, true); }, loopPreset, moveLoop, get loop() { return engine.loop; },
+    engine, synth, score, waveform, loadMs, get masterDb() { return engine.volumeDb; }, setXfade, flipAB, setSide, setCompare, setSpeed, get speed() { return wantRate; }, get xfade() { return xfPos; }, xfGain: xf, get drumsDb() { return drumsDb; },
+    get side() { return hearing.dataset.side; }, get muted() { return volMuted; }, get queued() { return queued; }, setClick, click, showShortcuts,
+    get hits() { return hits; }, undo: () => score.undo(),
+    setGrid(cells) { score.setGrid(cells); score.setHits(hits); click.setHits(clickHits()); if (loopRange) { loopRange = score.loopRange(); applyLoop(); } },   // settings change: audio untouched
+    setLoop(on) { setLoopOn(on); }, setLoopBars(bars) { score.setLoopBars(bars, true); }, loopPreset, moveLoop, sizeLoop, get loop() { return engine.loop; },
     setHits(hs) { hits = hs.slice(); score.setHits(hits); synth.setHits(hits); },
-    destroy() { cancelAnimationFrame(raf); cancelAnimationFrame(rateRaf); document.removeEventListener('keydown', onKey); document.removeEventListener('pointerdown', closeVol); document.removeEventListener('pointerdown', closeLoopPop); clearTimeout(hintTimer); score.destroy(); synth.destroy(); engine.pause(); engine.ctx.close(); root.replaceChildren(); },
+    destroy() { stuckIO?.disconnect(); cancelAnimationFrame(raf); cancelAnimationFrame(rateRaf); document.removeEventListener('keydown', onKey); document.removeEventListener('pointerdown', closePops); clearTimeout(hintTimer); if (keysDlg.open) keysDlg.close(); score.destroy(); synth.destroy(); click.destroy(); engine.pause(); engine.ctx.close(); root.replaceChildren(); },
   };
 }
