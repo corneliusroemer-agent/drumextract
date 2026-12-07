@@ -354,14 +354,28 @@ function el(parent, tag, attrs = {}, text) {
 
 export class Score {
   // container: a scrollable element. onEdit(hits, change) fires after a toggle; onSeek(t) on header/waveform click.
-  constructor(container, { barsPerRow = 4, laneH = 18, waveH = 40, labelW = 34, lanes = LANES, onEdit, onSeek } = {}) {
-    Object.assign(this, { container, barsPerRow, laneH, waveH, labelW, lanes, onEdit, onSeek });
+  // barsPerRow 'auto': as many bars (up to maxBarsPerRow) as fit with cells at least minCellW px wide; on a touch
+  // screen cells and lanes are sized as tap targets. The score re-renders when the container width changes.
+  constructor(container, { barsPerRow = 'auto', maxBarsPerRow = 4, minCellW, laneH, waveH = 40, labelW, lanes = LANES, onEdit, onSeek } = {}) {
+    const coarse = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
+    minCellW ??= coarse ? 21 : 8; laneH ??= coarse ? 26 : 18; labelW ??= coarse ? 28 : 34;
+    Object.assign(this, { container, barsPerRow, maxBarsPerRow, minCellW, laneH, waveH, labelW, lanes, onEdit, onSeek });
     this.cells = []; this.hits = []; this.waveform = null;
     this.follow = true;
     this._cur = -2; this._curRow = -1;
     container.classList.add('dx-score');
     container.addEventListener('click', e => this._click(e));
+    if (typeof ResizeObserver !== 'undefined') {
+      let pending = 0;
+      this._ro = new ResizeObserver(() => {
+        if (pending || !this.rows?.length || Math.abs(this._width() - this.W) < 2) return;
+        pending = requestAnimationFrame(() => { pending = 0; if (Math.abs(this._width() - this.W) >= 2) this.render(); });
+      });
+      this._ro.observe(container);
+    }
   }
+  _width() { return Math.max(200, this.container.clientWidth - 4); }
+  destroy() { this._ro?.disconnect(); }
   setWaveform(w) { this.waveform = w; this.render(); }
   setGrid(cells) { this.cells = cells.slice().sort((a, b) => a.t - b.t); this.render(); }
   setHits(hits) { this.hits = hits.slice(); this._assign(); this._drawAllHits(); }
@@ -384,7 +398,7 @@ export class Score {
     this.rows = [];
     this._cur = -2; this._curRow = -1;
     if (!this.cells.length) return;
-    const W = Math.max(400, this.container.clientWidth - 4);
+    const W = this._width();
     this.W = W;
     const head = 16, gridH = this.lanes.length * this.laneH;
     this.head = head; this.gridH = gridH;
@@ -395,7 +409,6 @@ export class Score {
       if (!bars.length || c.bar !== this.cells[bars[bars.length - 1][0]].bar) bars.push([]);
       bars[bars.length - 1].push(i);
     });
-    const barW = (W - this.labelW) / this.barsPerRow;
     // Cells sit at their (beat, sub) slot with a full bar's cell width. The first and last bar are
     // usually cut by the song's start/end: they keep the cell width of a complete bar instead of
     // stretching their few cells over the whole bar (lead-in before the first beat, the tail).
@@ -404,12 +417,15 @@ export class Score {
     for (const cs of bars.slice(1, -1)) counts.set(cs.length, (counts.get(cs.length) || 0) + 1);
     const nominal = counts.size ? [...counts].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0][0] : 4 * subs;
     const slotsOf = (cs, bi) => (bi === 0 || bi === bars.length - 1) ? Math.max(cs.length, nominal) : cs.length;
+    const bpr = this.barsPerRow === 'auto' ? clamp(Math.floor((W - this.labelW) / (nominal * this.minCellW)), 1, this.maxBarsPerRow) : this.barsPerRow;
+    this.bpr = bpr;
+    const barW = (W - this.labelW) / bpr;
     this.cellX = new Float64Array(this.cells.length); this.cellW = new Float64Array(this.cells.length);
     this.cellRow = new Int32Array(this.cells.length);
-    for (let b0 = 0; b0 < bars.length; b0 += this.barsPerRow) {
+    for (let b0 = 0; b0 < bars.length; b0 += bpr) {
       const r = this.rows.length;
       const svg = el(null, 'svg', { width: W, height: H, viewBox: `0 0 ${W} ${H}`, class: 'dx-row', 'data-row': r });
-      const rowBars = bars.slice(b0, b0 + this.barsPerRow);
+      const rowBars = bars.slice(b0, b0 + bpr);
       const idx = rowBars.flat();
       // grid geometry
       rowBars.forEach((cellsOfBar, j) => {
@@ -605,8 +621,8 @@ export async function createPlayer(root, opts) {
   const follow = h('input', { type: 'checkbox', class: 'dx-follow', checked: '' });
   const mixer = h('div', { class: 'dx-mixer' });
   const scoreBox = h('div', { class: 'dx-scorebox' });
-  root.append(h('div', { class: 'dx-transport' }, playBtn, posLabel, seekBar, h('label', { class: 'dx-speedbox' }, 'Speed ', speed, speedVal),
-                h('label', {}, follow, ' Follow'), status), mixer, scoreBox);
+  root.append(h('div', { class: 'dx-transport' }, playBtn, posLabel, seekBar,
+                h('span', { class: 'dx-opts' }, h('label', { class: 'dx-speedbox' }, 'Speed ', speed, speedVal), h('label', {}, follow, ' Follow'), status)), mixer, scoreBox);
 
   // save: debounced POST of the full hit list (the server owns exports)
   let saveTimer = null;
@@ -724,6 +740,6 @@ export async function createPlayer(root, opts) {
     get hits() { return hits; },
     setGrid(cells) { score.setGrid(cells); score.setHits(hits); },          // settings change: audio untouched
     setHits(hs) { hits = hs.slice(); score.setHits(hits); synth.setHits(hits); },
-    destroy() { cancelAnimationFrame(raf); cancelAnimationFrame(rateRaf); document.removeEventListener('keydown', onKey); synth.destroy(); engine.pause(); engine.ctx.close(); root.replaceChildren(); },
+    destroy() { cancelAnimationFrame(raf); cancelAnimationFrame(rateRaf); document.removeEventListener('keydown', onKey); score.destroy(); synth.destroy(); engine.pause(); engine.ctx.close(); root.replaceChildren(); },
   };
 }

@@ -15,7 +15,7 @@
 <main>
   <section id="home">
     <div class="card intro">
-      <p><b>DrumExtract</b> separates the drums from a song (Demucs), transcribes kick, snare, hi-hat, toms and cymbals (ADTOF), finds the beat and bar lines, and plays everything back in sync so you can <b>hear</b> whether the transcription is right: flip between the real drum stem and a synthesized playback of the transcription with <kbd>T</kbd>, with the rest of the song quietly underneath.</p>
+      <p><b>DrumExtract</b> separates the drums from a song (Demucs), transcribes kick, snare, hi-hat, toms and cymbals (ADTOF), finds the beat and bar lines, and plays everything back in sync so you can <b>hear</b> whether the transcription is right: flip between the real drum stem and a synthesized playback of the transcription with <span class="fine-only"><kbd>T</kbd></span><span class="coarse-only">the A/B button</span>, with the rest of the song quietly underneath.</p>
     </div>
     <div class="card">
       <h2>Demo songs <span class="muted">(precomputed — play instantly)</span></h2>
@@ -51,19 +51,23 @@
       <a href="#" class="back">← all songs</a>
       <h2 id="job-title"></h2>
       <span id="job-info" class="muted"></span>
+      <span id="attribution-m" class="attribution"></span>
     </div>
+    <details id="gridctl" class="gridctl" open>
+    <summary>Grid, tempo and export <span id="grid-summary-m" class="muted"></span></summary>
     <div id="settings" class="card settings">
       <label>Cells <select id="s-res"><option value="8">1/8</option><option value="12">1/8 triplets</option><option value="16" selected>1/16</option><option value="24">1/16 triplets</option><option value="32">1/32</option></select></label>
       <label title="Use when the tracker locked onto half or double the tempo">Tempo <select id="s-tf"><option value="0.5">×½</option><option value="1" selected>×1</option><option value="2">×2</option></select></label>
       <label>Meter <select id="s-meter"><option value="0" selected>auto</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option></select></label>
-      <label title="Move bar 1 by whole beats">Bar phase <button type="button" id="s-ph-" class="stepbtn">−</button><span id="s-ph">0</span><button type="button" id="s-ph+" class="stepbtn">+</button></label>
+      <label title="Move bar 1 by whole beats">Bar phase <button type="button" id="s-ph-" class="stepbtn" aria-label="Bar 1 one beat earlier">−</button><span id="s-ph">0</span><button type="button" id="s-ph+" class="stepbtn" aria-label="Bar 1 one beat later">+</button></label>
       <label title="Shift the whole grid in time">Nudge <input id="s-nudge" type="number" min="-500" max="500" step="5" value="0" style="width:4.5em"> ms</label>
       <span id="grid-summary" class="muted"></span>
       <span class="exports">Export <button type="button" data-exp="mid">MIDI</button><button type="button" data-exp="qmid">quantized MIDI</button><button type="button" data-exp="tab">tab</button><button type="button" data-exp="xml">MusicXML</button></span>
       <button id="reset-hits" type="button" title="Discard edits and restore the automatic transcription">Reset edits</button>
       <span id="attribution" class="attribution"></span>
     </div>
-    <p class="hint muted">Click a cell in a lane to add or remove a hit (kept in this browser). Click the bar numbers or the waveform to seek. Space = play/pause, T = flip drum stem / transcription.
+    </details>
+    <p class="hint muted"><span class="fine-only">Click a cell in a lane to add or remove a hit (kept in this browser). Click the bar numbers or the waveform to seek. Space = play/pause, T = flip drum stem / transcription.</span><span class="coarse-only">Tap a cell to add or remove a hit (kept in this browser). Tap the bar numbers or the waveform to seek.</span>
       Lanes: CY cymbals/ride · HH hi-hat · TT toms · SD snare · BD kick.</p>
     <div id="player"></div>
   </section>
