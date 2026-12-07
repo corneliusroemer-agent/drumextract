@@ -57,7 +57,7 @@ The evaluation data (MDB Drums, ENST-Drums) is non-commercial and lives in `data
 
 ## Licence
 
-The code is MIT-licensed (see `LICENSE`). Model weights, demo music and `v02-original/` are excluded and carry their own terms, listed below and in `LICENSE`.
+The code is MIT-licensed (see `LICENSE`). Model weights, demo music and `v02-original/` are excluded and carry their own terms, listed below and in `NOTICE`.
 
 ## Licences of models
 
