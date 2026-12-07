@@ -7,12 +7,12 @@
 //      {type:'stage', stage, ms}                       a stage finished
 //      {type:'result', drums:[L,R], no_drums:[L,R], hits, analysis, grids, backend, numThreads, isolated, timings}
 //      {type:'error', message}
-import * as mc from './modelcache.js';
-import { separate } from './demucs.js';
-import { transcribe, downmix } from './adtof.js';
-import { track } from './beats.js';
-import { TempoMap } from './grid.js';
-import { gridFrom, RESOLUTIONS } from './export.js';
+import * as mc from './modelcache.js?v=fcc27376df';
+import { separate } from './demucs.js?v=fcc27376df';
+import { transcribe, downmix } from './adtof.js?v=fcc27376df';
+import { track } from './beats.js?v=fcc27376df';
+import { TempoMap } from './grid.js?v=fcc27376df';
+import { gridFrom, RESOLUTIONS } from './export.js?v=fcc27376df';
 
 export const DEMUCS = 'htdemucs_2s_w16.onnx', ADTOF = 'adtof_frame_rnn.onnx';
 let ort = null, manifest = null;
@@ -38,7 +38,7 @@ async function webgpuOK() {
   } catch { return false; }
 }
 
-async function demucsSession(want) {
+async function demucsSession(want, tune = {}) {
   const c = sessions.demucs;
   if (c && (want === 'auto' || c.backend === want)) return c;
   const info = {};
@@ -53,7 +53,12 @@ async function demucsSession(want) {
   for (const ep of eps) {
     post({ type: 'progress', stage: 'init', frac: 0, info: { backend: ep } });
     try {
-      const session = await ort.InferenceSession.create(new Uint8Array(bytes), { executionProviders: [ep], graphOptimizationLevel: 'all' });
+      // tune (tests): gpuCache = storageBufferCacheMode for WebGPU; memArena/memPattern for the WASM EP
+      const epOpt = ep === 'webgpu' && tune.gpuCache ? { name: ep, storageBufferCacheMode: tune.gpuCache } : ep;
+      const opts = { executionProviders: [epOpt], graphOptimizationLevel: 'all' };
+      if (tune.memArena != null) opts.enableCpuMemArena = tune.memArena;
+      if (tune.memPattern != null) opts.enableMemPattern = tune.memPattern;
+      const session = await ort.InferenceSession.create(new Uint8Array(bytes), opts);
       sessions.demucs = { session, backend: ep, cacheSource: info.source };
       return sessions.demucs;
     } catch (e) { lastErr = e; console.warn(`Demucs on ${ep} failed`, e); }
@@ -69,7 +74,7 @@ async function run(msg) {
   if (!manifest) manifest = await mc.loadManifest(msg.manifestUrl, { modelBase: msg.modelBase, fileBases: msg.fileBases || {} });
   mc.evictStale(manifest).catch(() => {});
   const want = msg.backend || 'auto';
-  const { session, backend } = await demucsSession(want);
+  const { session, backend } = await demucsSession(want, msg.tune || {});
   post({ type: 'progress', stage: 'init', frac: 1, info: { backend, numThreads: ort.env.wasm.numThreads } });
   lap('model');
 

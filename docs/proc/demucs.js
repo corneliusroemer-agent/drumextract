@@ -2,7 +2,7 @@
 // Equals `python -m demucs -n htdemucs --two-stems drums --shifts 0 --overlap 0.25` (float output,
 // before the CLI's 16-bit writer).
 // no_drums = bass + other + vocals (as demucs/separate.py writes it), not mix - drums.
-import { SEG, NBINS, NFRAMES, specCaC, ispecCaC, trackStats, plan, WEIGHT, readSegment } from './demucs-dsp.js';
+import { SEG, NBINS, NFRAMES, specCaC, ispecCaC, trackStats, plan, WEIGHT, readSegment } from './demucs-dsp.js?v=fcc27376df';
 
 // left/right: Float32Array at 44.1 kHz. onProgress(frac, ms) after each segment (ms: that segment's wall time).
 export async function separate(ort, session, left, right, { overlap = 0.25, onProgress } = {}) {

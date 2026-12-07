@@ -1,6 +1,6 @@
 // Model download + Cache API storage for DrumExtract's static site. ES module, works in a page or a worker.
 //
-//   import * as mc from "./modelcache.js";
+//   import * as mc from "./modelcache.js?v=fcc27376df";
 //   const m = await mc.loadManifest("models/manifest.json", { modelBase: cfg.modelBase });
 //   const s = await mc.status(m);                 // { files:[{name,size,cached}], bytesToDownload, storage }
 //   const buf = await mc.getModel(m, "htdemucs.onnx", { onProgress: (done, total) => ... });

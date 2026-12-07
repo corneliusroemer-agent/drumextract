@@ -1,10 +1,10 @@
 // Static (GitHub Pages) shell: demo list, in-browser processing of the visitor's own song, player view,
 // edits kept in IndexedDB. No server API.
-import { createPlayer } from './player.js';
-import * as mc from './proc/modelcache.js';
-import { deviceInfo } from './proc/device.js';
-import { isolation } from './proc/isolation.js';
-import { gridFrom, midiBytes, asciiTab, musicxml } from './proc/export.js';
+import { createPlayer } from './player.js?v=fcc27376df';
+import * as mc from './proc/modelcache.js?v=fcc27376df';
+import { deviceInfo } from './proc/device.js?v=fcc27376df';
+import { isolation } from './proc/isolation.js?v=fcc27376df';
+import { gridFrom, midiBytes, asciiTab, musicxml } from './proc/export.js?v=fcc27376df';
 
 const $ = id => document.getElementById(id);
 const fmtDur = s => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
@@ -79,9 +79,14 @@ async function openDemo(slug) {
   });
 }
 
+// user-facing beat tracker name; the technical one is in the Running-locally box
+const beatLabel = src => {
+  const base = String(src || '').split(/[:+]/)[0];
+  return (base.startsWith('js fallback') ? 'beats estimated in browser' : `beats: ${base}`) + (/\+ov/.test(src || '') ? ' (adjusted)' : '');
+};
 function showGrid(g) {
   const s = g.summary;
-  $('grid-summary').textContent = `≈${s.median_bpm} BPM · ${s.meter}/4 · bar 1 at ${s.first_downbeat.toFixed(2)} s · ${s.source}`;
+  $('grid-summary').textContent = `≈${s.median_bpm} BPM · ${s.meter}/4 · bar 1 at ${s.first_downbeat.toFixed(2)} s · ${beatLabel(s.source)}`;
 }
 // grid settings: precomputed grids for the defaults, gridFrom (same code as the Python app) otherwise
 const isDefault = s => s.tempo_factor === 1 && !s.meter && !s.phase && !s.nudge;
@@ -203,6 +208,7 @@ function renderInfo() {
   ];
   if (lastStats) {
     const t = lastStats.timings;
+    if (lastStats.beatTracker) lines.push(`Beat tracker: ${lastStats.beatTracker}; drum transcription: ADTOF Frame_RNN; separation: Demucs htdemucs (two stems)`);
     lines.push(`Last run (${fmtDur(lastStats.duration)} of audio): model ${fmtSec(t.model)} · separate ${fmtSec(t.separate)} · transcribe ${fmtSec(t.transcribe)} · beats ${fmtSec(t.beats)} · total ${fmtSec(lastStats.wallMs)}`);
   }
   lines.push('Everything runs in this tab; your audio is never uploaded.');
@@ -311,7 +317,7 @@ const STAGES = [
 function getWorker(backend) {
   if (worker && workerBackend === backend) return worker;
   worker?.terminate();
-  worker = new Worker(new URL('./proc/pipeline-worker.js', import.meta.url), { type: 'module' });
+  worker = new Worker(new URL('./proc/pipeline-worker.js?v=fcc27376df', import.meta.url), { type: 'module' });
   workerBackend = backend;
   return worker;
 }
@@ -365,19 +371,24 @@ async function process() {
       w.onerror = (e) => reject(new Error(e.message || 'worker failed to start'));
       w.postMessage({ cmd: 'run', left, right, backend: want, manifestUrl: new URL('models/manifest.json', location.href).href,
         modelBase: cfg?.modelBase, fileBases: cfg?.fileBases || {}, ortUrl: new URL('vendor/ort/ort.webgpu.min.mjs', location.href).href,
-        numThreads: Number(q.get('threads')) || undefined }, [left.buffer, right.buffer]);
+        numThreads: Number(q.get('threads')) || undefined,
+        tune: { gpuCache: q.get('gpucache') || undefined, memArena: q.has('memarena') ? q.get('memarena') !== '0' : undefined,
+                memPattern: q.has('mempattern') ? q.get('mempattern') !== '0' : undefined } }, [left.buffer, right.buffer]);
     });
     clearInterval(tick);
+    // end the worker: frees its WASM heap, the ORT sessions and the GPU device with all its buffers
+    // (several GB on WebGPU) instead of holding them while the player is open. Costs ~1 s on the next song.
+    if (q.get('keepworker') === null) { worker?.terminate(); worker = null; }
     const total = performance.now() - t0;
     $('pr-elapsed').textContent = `done in ${fmtSec(total)}`;
     const toBuf = ([L, R]) => { const b = new AudioBuffer({ numberOfChannels: 2, length: L.length, sampleRate: 44100 }); b.copyToChannel(L, 0); b.copyToChannel(R, 1); return b; };
     const stats = { backend: r.backend, numThreads: r.numThreads, isolated: r.isolated, timings: r.timings, wallMs: Math.round(total), duration: buf.duration, hits: r.hits.length, cacheSource: r.cacheSource };
     window.lastRun = { ...stats, hitsList: r.hits, analysis: r.analysis };
-    lastStats = stats; renderInfo();
+    lastStats = { ...stats, beatTracker: r.analysis.beat_tracker }; renderInfo();
     console.log('drumextract run', stats);
     local = {
       key: `edits:file:${hash}`, title: file.name.replace(/\.[^.]+$/, ''),
-      info: `${fmtDur(buf.duration)} · processed in this browser on ${backendLabel(r.backend, r.numThreads)} in ${fmtSec(total)} · ${r.hits.length} hits · beats: ${r.analysis.beat_tracker}`,
+      info: `${fmtDur(buf.duration)} · processed in this browser on ${backendLabel(r.backend, r.numThreads)} in ${fmtSec(total)} · ${r.hits.length} hits · ${beatLabel(r.analysis.beat_tracker)}`,
       stems: { drums: toBuf(r.drums), no_drums: toBuf(r.no_drums), mix: buf }, auto: r.hits, grids: r.grids, analysis: r.analysis,
     };
     $('go').disabled = false;
