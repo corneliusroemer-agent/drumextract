@@ -68,6 +68,8 @@ with sync_playwright() as pw:
     pg.goto(BASE + "?prefetch=0&urls=" + urllib.parse.quote(",".join(links)))
     pg.wait_for_function("location.hash.startsWith('#song/')", timeout=30000)
     pg.goto(BASE + "#songs")
+    try: pg.wait_for_function("document.querySelectorAll('#mine .song-title').length === 2", timeout=10000)
+    except Exception: pass
     check("in Your songs on this device both songs are kept", pg.locator("#mine .song-title").count() == 2, str(pg.locator("#mine .song-title").all_text_contents()))
     check("no page errors", not errors, str(errors[:3]))
     b.close()
