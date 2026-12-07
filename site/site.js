@@ -332,7 +332,7 @@ async function pick(file) {
   if (!file) return;
   $('picked').hidden = false; $('prog').hidden = true;
   $('pk-name').textContent = file.name;
-  $('pk-info').textContent = 'decoding…';
+  $('pk-info').textContent = 'Reading the file…';
   $('pk-warn').hidden = true; $('go').disabled = true;
   try {
     const bytes = await file.arrayBuffer();
@@ -341,24 +341,29 @@ async function pick(file) {
     const buf = await new OfflineAudioContext(2, 1, 44100).decodeAudioData(bytes.slice(0));
     picked = { file, buf, hash: await hashP };
     const min = buf.duration / 60, est = PER_MIN[backendGuess()] * min;
-    $('pk-info').textContent = `${fmtDur(buf.duration)} · ${buf.numberOfChannels === 1 ? 'mono' : 'stereo'} · estimated processing ≈ ${est < 90 ? Math.round(est) + ' s' : Math.round(est / 60) + ' min'} on ${backendLabel(backendGuess(), dev?.threads || 1)}`;
+    $('pk-info').textContent = `${fmtDur(buf.duration)} · ${buf.numberOfChannels === 1 ? 'mono' : 'stereo'} · takes about ${fmtEst(est)} on this device's ${backendGuess() === 'webgpu' ? 'GPU' : 'CPU'}`;
     const warn = [];
     if (buf.duration > 20 * 60) warn.push(`Very long file (${Math.round(min)} min): it needs several GB of memory and will likely crash the tab. Trim it first.`);
     else if (buf.duration > 8 * 60) warn.push(`Long file (${Math.round(min)} min): processing needs about ${(min * 0.15 + 1).toFixed(1)} GB of memory; close other tabs.`);
-    if (phoneLike()) warn.push('This looks like a phone or a small window: processing needs about 1–2 GB of memory and may crash the tab or take very long. The demo songs above work everywhere.');
-    if (backendGuess() === 'wasm1') warn.push('Without WebGPU or threads this runs on one CPU core and is slow.');
+    if (phoneLike()) warn.push('On a phone or a small window this needs 1–2 GB of memory and may crash the tab or take very long. The demos above work everywhere.');
+    if (backendGuess() === 'wasm1') warn.push('This browser can only use one CPU core here, so it will be slow.');
     if (warn.length) { $('pk-warn').textContent = warn.join(' '); $('pk-warn').hidden = false; }
     $('go').disabled = false;
   } catch (e) {
     picked = null;
-    $('pk-info').textContent = `could not decode this file (${e.message || e}). Try MP3, WAV, FLAC, OGG or M4A.`;
+    $('pk-info').textContent = `This file could not be read (${e.message || e}). Try MP3, WAV, FLAC, OGG or M4A.`;
   }
 }
 
-const STAGES = [
-  ['download', 'Model download'], ['init', 'Load model'], ['separate', 'Separate drums (Demucs)'],
-  ['transcribe', 'Transcribe hits (ADTOF)'], ['beats', 'Beats and bar lines'],
+// worker stages, grouped into plain-language steps; weights give one overall progress bar
+const STEPS = [
+  { id: 'model', label: 'Getting the model', stages: ['download', 'init'] },
+  { id: 'separate', label: 'Isolating the drums', stages: ['separate'] },
+  { id: 'transcribe', label: 'Finding the hits', stages: ['transcribe'] },
+  { id: 'beats', label: 'Finding the beat and bar lines', stages: ['beats'] },
 ];
+const WEIGHT = { download: 0.12, init: 0.04, separate: 0.66, transcribe: 0.13, beats: 0.05 };
+const fmtEst = s => s < 90 ? `${Math.max(1, Math.round(s))} s` : `${Math.round(s / 60)} min`;
 
 function getWorker(backend) {
   if (worker && workerBackend === backend) return worker;
@@ -371,46 +376,68 @@ function getWorker(backend) {
 async function process() {
   if (!picked) return;
   const { buf, file, hash } = picked;
-  $('go').disabled = true; $('prog').hidden = false; $('pr-err').hidden = true;
-  const rows = {};
-  $('stages').replaceChildren(...STAGES.map(([id, label]) => {
-    const li = document.createElement('li'); li.dataset.stage = id;
-    li.innerHTML = '<span></span><progress max="1" value="0"></progress><span class="ms"></span>';
-    li.firstChild.textContent = label; rows[id] = li; return li;
+  $('go').disabled = true; $('prog').hidden = false; $('pr-err').hidden = true; $('pr-retry').hidden = true;
+  $('picked').classList.add('busy');
+  const frac = Object.fromEntries(Object.keys(WEIGHT).map(k => [k, 0]));
+  const items = {}, stepT = {};
+  $('stages').replaceChildren(...STEPS.map(st => {
+    const li = document.createElement('li'); li.dataset.step = st.id;
+    li.innerHTML = '<span class="st-icon" aria-hidden="true"></span><span class="st-label"></span><span class="st-detail"></span>';
+    li.querySelector('.st-label').textContent = st.label; items[st.id] = li; return li;
   }));
+  const stepOf = stage => STEPS.find(st => st.stages.includes(stage));
   const want = q.get('backend') || $('backend').value;
-  $('pr-backend').textContent = want === 'auto' ? 'choosing backend…' : backendLabel(want === 'webgpu' ? 'webgpu' : 'wasm', dev?.threads || 1);
-  const t0 = performance.now();
-  const tick = setInterval(() => { $('pr-elapsed').textContent = `elapsed ${fmtSec(performance.now() - t0)}`; }, 200);
+  $('pr-backend').textContent = want === 'auto' ? '' : want === 'webgpu' ? 'GPU' : 'CPU';
+  const t0 = performance.now(), estTotal = PER_MIN[backendGuess()] * buf.duration / 60;
+  const render = () => {
+    const done = Object.entries(WEIGHT).reduce((x, [k, w]) => x + w * frac[k], 0);
+    $('pr-bar').style.width = `${(100 * done).toFixed(1)}%`;
+    $('pr-pct').textContent = `${Math.floor(100 * done)}%`;
+    const el = (performance.now() - t0) / 1000;
+    // remaining time: from the measured rate once there is some progress, from the rough estimate before that
+    const left = done > 0.15 ? el * (1 - done) / done : Math.max(0, estTotal - el);
+    $('pr-elapsed').textContent = `${fmtSec(el * 1000)} elapsed${done < 0.99 ? ` · about ${fmtEst(left)} left` : ''}`;
+  };
+  let active = null;
+  const setActive = (stage) => {
+    const st = stepOf(stage);
+    if (!st || active === st.id) return;
+    for (const s2 of STEPS) { if (s2.id === st.id) break; items[s2.id].className = 'done'; for (const k of s2.stages) frac[k] = 1; }
+    if (active) items[active].classList.remove('active');
+    active = st.id; items[st.id].className = 'active'; stepT[st.id] = performance.now();
+    $('pr-step').textContent = `${st.label}…`;
+  };
+  const finish = (id, ms) => {
+    const st = STEPS.find(x => x.id === id);
+    items[id].className = 'done'; for (const k of st.stages) frac[k] = 1;
+    if (ms != null) items[id].querySelector('.st-detail').textContent = fmtSec(ms);
+    const next = STEPS[STEPS.indexOf(st) + 1];
+    if (next && items[next.id].className === '') { items[next.id].className = 'active'; active = next.id; $('pr-step').textContent = `${next.label}…`; }
+  };
+  setActive('download'); render();
+  const tick = setInterval(render, 250);
   if (pf.state === 'downloading') {   // finish the background download instead of starting a second one
-    rows.download.classList.add('active');
-    const upd = (d, t) => { rows.download.querySelector('progress').value = d / t; rows.download.querySelector('.ms').textContent = `${(d / 1e6).toFixed(0)}/${(t / 1e6).toFixed(0)} MB`; };
+    const upd = (d, t) => { frac.download = d / t; items.model.querySelector('.st-detail').textContent = `${(d / 1e6).toFixed(0)} of ${(t / 1e6).toFixed(0)} MB`; };
     upd(pf.done, pf.total); pf.listeners.add(upd);
     await pf.promise; pf.listeners.delete(upd);
   }
   const left = buf.getChannelData(0).slice(), right = (buf.numberOfChannels > 1 ? buf.getChannelData(1) : buf.getChannelData(0)).slice();
   const w = getWorker(want);
-  let stageT = performance.now(), active = null;
-  const setActive = (st) => {
-    if (active === st) return;
-    for (const [id] of STAGES) { if (id === st) break; if (!rows[id].classList.contains('done')) { rows[id].classList.add('done'); rows[id].querySelector('progress').value = 1; } }
-    rows[active]?.classList.remove('active');
-    active = st; rows[st]?.classList.add('active'); stageT = performance.now();
-  };
   try {
     const r = await new Promise((resolve, reject) => {
       w.onmessage = (e) => {
         const m = e.data;
         if (m.type === 'progress') {
           setActive(m.stage);
-          rows[m.stage].querySelector('progress').value = m.frac;
-          const ms = rows[m.stage].querySelector('.ms');
-          if (m.stage === 'download' && m.info?.total) ms.textContent = m.info.source === 'cache' ? 'cached' : m.info.done ? `${(m.info.done / 1e6).toFixed(0)}/${(m.info.total / 1e6).toFixed(0)} MB` : '';
-          else ms.textContent = fmtSec(performance.now() - stageT);
-          if (m.stage === 'init' && m.info?.backend) $('pr-backend').textContent = backendLabel(m.info.backend, m.info.numThreads ?? dev?.threads ?? 1);
+          if (m.stage in frac) frac[m.stage] = Math.max(frac[m.stage], m.frac);
+          const st = stepOf(m.stage), d = st && items[st.id].querySelector('.st-detail');
+          if (m.stage === 'download' && m.info?.total) d.textContent = m.info.source === 'cache' ? 'cached' : m.info.done ? `${(m.info.done / 1e6).toFixed(0)} of ${(m.info.total / 1e6).toFixed(0)} MB` : '';
+          if (m.stage === 'init') { d.textContent = 'loading'; if (m.info?.backend) $('pr-backend').textContent = m.info.backend === 'webgpu' ? 'GPU' : `CPU · ${m.info.numThreads ?? dev?.threads ?? 1} threads`; }
+          if (m.stage === 'download' && m.info?.source === 'cache') frac.download = 1;
         } else if (m.type === 'stage') {
-          if (m.stage === 'model') { for (const id of ['download', 'init']) { rows[id].classList.add('done'); rows[id].querySelector('progress').value = 1; } }
-          else { rows[m.stage].classList.add('done'); rows[m.stage].classList.remove('active'); rows[m.stage].querySelector('.ms').textContent = fmtSec(m.ms); }
+          if (m.stage === 'model') finish('model', m.ms);
+          else { const st = stepOf(m.stage); if (st) finish(st.id, m.ms); }
+          render();
         } else if (m.type === 'error') reject(new Error(m.message));
         else if (m.type === 'result') resolve(m);
       };
@@ -426,7 +453,9 @@ async function process() {
     // (several GB on WebGPU) instead of holding them while the player is open. Costs ~1 s on the next song.
     if (q.get('keepworker') === null) { worker?.terminate(); worker = null; }
     const total = performance.now() - t0;
-    $('pr-elapsed').textContent = `done in ${fmtSec(total)}`;
+    for (const st of STEPS) if (items[st.id].className !== 'done') finish(st.id);
+    render();
+    $('pr-step').textContent = 'Done'; $('pr-elapsed').textContent = `in ${fmtSec(total)}`;
     const toBuf = ([L, R]) => { const b = new AudioBuffer({ numberOfChannels: 2, length: L.length, sampleRate: 44100 }); b.copyToChannel(L, 0); b.copyToChannel(R, 1); return b; };
     const stats = { backend: r.backend, numThreads: r.numThreads, isolated: r.isolated, timings: r.timings, wallMs: Math.round(total), duration: buf.duration, hits: r.hits.length, cacheSource: r.cacheSource };
     window.lastRun = { ...stats, hitsList: r.hits, analysis: r.analysis };
@@ -439,17 +468,21 @@ async function process() {
               ['Processing', `${backendLabel(r.backend, r.numThreads)}, ${fmtSec(total)} for ${fmtDur(buf.duration)} of audio`]],
       stems: { drums: toBuf(r.drums), no_drums: toBuf(r.no_drums), mix: buf }, auto: r.hits, grids: r.grids, analysis: r.analysis,
     };
-    $('go').disabled = false;
+    $('go').disabled = false; $('picked').classList.remove('busy');
     showModelStatus();
     location.hash = '#mine';
   } catch (e) {
     clearInterval(tick);
     console.error(e);
-    $('pr-err').textContent = `Processing failed: ${String(e.message || e).split('\n')[0]}${want !== 'wasm' ? ' — try Backend: WASM.' : ''}`;
-    $('pr-err').hidden = false; $('go').disabled = false;
+    if (active) items[active].className = 'failed';
+    $('pr-step').textContent = 'Something went wrong';
+    $('pr-err').textContent = String(e.message || e).split('\n')[0];
+    $('pr-err').hidden = false; $('go').disabled = false; $('picked').classList.remove('busy');
+    $('pr-retry').hidden = want === 'wasm';
     worker?.terminate(); worker = null;
   }
 }
+$('pr-retry').addEventListener('click', () => { $('backend').value = 'wasm'; renderInfo(); process(); });
 
 $('file').addEventListener('change', e => pick(e.target.files[0]));
 const drop = $('drop');

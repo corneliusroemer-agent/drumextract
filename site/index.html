@@ -52,13 +52,14 @@
         <p id="phone-note" class="phone-note" hidden>Demos work on phones. Transcribing your own song needs a desktop browser.</p>
         <div id="picked" hidden>
           <div class="pk-row"><div><b id="pk-name"></b><div id="pk-info" class="muted"></div></div>
-          <button id="go" type="button" class="btn primary">Separate and transcribe</button></div>
+          <button id="go" type="button" class="btn primary">Transcribe this song</button></div>
           <p id="pk-warn" class="warn" hidden></p>
         </div>
         <div id="prog" hidden>
-          <p><span id="pr-backend" class="badge"></span> <span id="pr-elapsed" class="muted"></span></p>
+          <div class="prog-head"><b id="pr-step">Starting…</b> <span id="pr-pct" class="num">0%</span><span id="pr-backend" class="badge"></span><span id="pr-elapsed" class="muted num"></span></div>
+          <div class="prog-bar"><div id="pr-bar"></div></div>
           <ol id="stages" class="stages"></ol>
-          <p id="pr-err" class="warn" hidden></p>
+          <div class="prog-err"><p id="pr-err" class="warn" hidden></p><button id="pr-retry" type="button" hidden>Retry on CPU</button></div>
         </div>
         <div class="ownfoot">
           <span class="chip" id="mchip"><span class="chip-dot"></span><span id="models">Checking for the model…</span> <button id="mbtn" type="button" class="linkbtn" hidden></button></span>

@@ -106,6 +106,29 @@ button.linkbtn:hover { background: none; }
   .drop { padding: 28px 16px; }
 }
 
+#prog { margin-top: 14px; padding: 16px; border: 1px solid var(--line); border-radius: var(--r); background: var(--surface-2); }
+.prog-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.prog-head b { font-size: var(--fs-md); }
+#pr-pct { font-weight: 650; color: var(--ink-2); }
+#pr-backend:empty { display: none; }
+#pr-elapsed { margin-left: auto; font-size: var(--fs-sm); }
+.prog-bar { height: 8px; margin: 12px 0 14px; border-radius: 4px; background: var(--tint); overflow: hidden; }
+.prog-bar > div { height: 100%; width: 0; border-radius: 4px; background: var(--ink); transition: width .3s ease-out; }
+.stages { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; font-size: var(--fs-sm); }
+.stages li { display: grid; grid-template-columns: 20px 1fr auto; gap: 10px; align-items: center; color: var(--faint); }
+.st-icon { width: 18px; height: 18px; border-radius: 50%; border: 1.5px solid var(--line-2); display: grid; place-items: center; }
+.stages li.active { color: var(--ink); font-weight: 600; }
+.stages li.active .st-icon { border-color: var(--ink); border-top-color: transparent; animation: spin .8s linear infinite; }
+.stages li.done { color: var(--ink-2); }
+.stages li.done .st-icon { background: var(--ok); border-color: var(--ok); }
+.stages li.done .st-icon::after { content: ""; width: 7px; height: 4px; margin-top: -2px; border: solid #fff; border-width: 0 0 1.6px 1.6px; transform: rotate(-45deg); }
+.stages li.failed { color: var(--err); font-weight: 600; } .stages li.failed .st-icon { border-color: var(--err); background: #fdecec; }
+.st-detail { font-variant-numeric: tabular-nums; font-weight: 400; color: var(--muted); font-size: var(--fs-xs); }
+@keyframes spin { to { transform: rotate(360deg); } }
+.prog-err { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.prog-err p { margin: 12px 0 0; } .prog-err button { margin-top: 12px; }
+#picked.busy .pk-row #go { display: none; }
+
 /* ---- song view ---- */
 .coarse-only { display: none; }
 @media (pointer: coarse) { .fine-only { display: none; } .coarse-only { display: inline; } }
