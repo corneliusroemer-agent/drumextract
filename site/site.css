@@ -244,3 +244,5 @@ button.stepbtn { width: 32px; height: 100%; border: 0; box-shadow: none; backgro
   .dx-opts { grid-column: auto; }
   .dx-scorebox { height: calc(100svh - 76px); }
 }
+/* pitch mode toggle: no room in the compact transport bar; it belongs in a speed popover there (Keep pitch stays the default) */
+@media (max-width: 700px), (pointer: coarse) and (max-height: 500px) { .dx-opts > .dx-pitchmode { display: none; } }

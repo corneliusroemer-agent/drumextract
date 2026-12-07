@@ -17,6 +17,8 @@ export const LANE_NAMES = { CY: 'Cymbal', HH: 'Hi-hat', TT: 'Toms', SD: 'Snare',
 export const dbToGain = db => (db <= -60 ? 0 : Math.pow(10, db / 20));
 const START_DELAY = 0.03;
 const MASTER_DB_DEFAULT = -6, MASTER_DB_KEY = 'drumextract-master-db';  // s; lets every source of a (re)start be scheduled for the same render quantum
+// Time-stretcher for speeds other than 1x in 'keep' pitch mode (Signalsmith Stretch, MIT; patched, see THIRD_PARTY.md)
+const STRETCH_URL = new URL('./vendor/signalsmith-stretch/SignalsmithStretch.mjs', import.meta.url).href;
 
 function lowerBound(arr, x, key = v => v) {
   let lo = 0, hi = arr.length;
@@ -65,6 +67,13 @@ export class AudioEngine {
     this.loopLookahead = 0.25; this.hiddenLoopLookahead = 1.5;   // s; wraps are scheduled this far ahead
     this._loopTimer = null;
     this._listeners = new Set();
+    // Pitch at speeds other than 1x. 'keep': each buffer track plays through its own time-stretcher node, driven
+    // by the same anchors as the sources (the node maps context time to buffer position itself and compensates its
+    // own latency); 'tape': AudioBufferSourceNode playbackRate, pitch follows speed. At 1x both play the sources.
+    this.pitchMode = 'keep';
+    this.stretchError = null;    // set when the stretcher cannot load; 'keep' then plays like 'tape'
+    this.stretchBlockMs = { drums: 60 };   // per track id; shorter blocks keep drum hits tighter (default 120 ms)
+    this.stretchOffset = 0.001;  // s; the stretched output lags the schedule by this much (measured), so it is scheduled early
   }
 
   on(fn) { this._listeners.add(fn); return () => this._listeners.delete(fn); }
@@ -105,7 +114,7 @@ export class AudioEngine {
   // --- tracks
   addBus(id, db = 0, muted = false) {
     if (this.tracks.has(id)) return this.tracks.get(id);
-    const t = { id, gain: new GainNode(this.ctx, { gain: 0 }), buffer: null, srcs: [], db, muted, loading: null };
+    const t = { id, gain: new GainNode(this.ctx, { gain: 0 }), buffer: null, srcs: [], st: null, db, muted, loading: null };
     t.gain.connect(this.master);
     this.tracks.set(id, t);
     this._applyGain(t, true);
@@ -122,6 +131,8 @@ export class AudioEngine {
         else t.buffer = await this.ctx.decodeAudioData(await fetchWithProgress(s.url, onProgress && ((got, total) => onProgress(s.id, got, total))));
         this.duration = Math.max(this.duration, t.buffer.duration);
         if (this.playing) this._joinTrack(t);
+        if (this._wantStretch(this.rate) || [...this.tracks.values()].some(u => u.st)) this._ensureStretch();
+        else if (this.pitchMode === 'keep') this._stretchModule();   // fetch and compile ahead of the first speed change
         this._emit('loaded', s.id);
       })();
       return t.loading;
@@ -157,6 +168,14 @@ export class AudioEngine {
       s.stopAt = when;
       try { s.stop(s.startAt >= when ? 0 : when); } catch (e) { /* already stopped */ }
     }
+    if (t.st?.node) t.st.node.schedule({ active: false, output: when, outputTime: when });
+  }
+  // play t from anchor a: through its stretcher (scheduled on the node's own clock map), or as a source
+  _startTrack(t, a) {
+    if (t.st?.node && this._wantStretch(a.rate)) {
+      const out = a.ctx - this.stretchOffset;
+      t.st.node.schedule({ active: !!t.buffer && a.pos < t.buffer.duration, input: a.pos, rate: a.rate, output: out, outputTime: out });
+    } else this._startSrc(t, a.ctx, a.pos, a.rate);
   }
   // restart every source at anchor.ctx from anchor.pos at anchor.rate; anchors at or after it are superseded
   _restartAt(anchor) {
@@ -165,14 +184,63 @@ export class AudioEngine {
     while (A.length > 1 && A[1].ctx <= now) A.shift();   // pieces entirely in the past
     A.push(anchor);
     this._anchors = A;
-    for (const t of this.tracks.values()) { this._stopTrack(t, anchor.ctx); this._startSrc(t, anchor.ctx, anchor.pos, anchor.rate); }
+    for (const t of this.tracks.values()) { this._stopTrack(t, anchor.ctx); this._startTrack(t, anchor); }
     this._emit('reanchor', { when: anchor.ctx });
   }
-  // a track decoded while playing: start it in sync now, and at every restart already scheduled
+  // a track decoded (or its stretcher ready) while playing: start it in sync now, and at every restart already scheduled
   _joinTrack(t) {
     const when = this.ctx.currentTime + START_DELAY;
-    this._startSrc(t, when, this.positionAt(when), this._anchorAt(when).rate);
-    for (const a of this._anchors) if (a.ctx > when) { this._stopTrack(t, a.ctx); this._startSrc(t, a.ctx, a.pos, a.rate); }
+    this._stopTrack(t, when);
+    this._startTrack(t, { ctx: when, pos: this.positionAt(when), rate: this._anchorAt(when).rate });
+    for (const a of this._anchors) if (a.ctx > when) { this._stopTrack(t, a.ctx); this._startTrack(t, a); }
+  }
+
+  // --- pitch mode and time-stretching
+  _wantStretch(rate) { return this.pitchMode === 'keep' && rate !== 1 && !this.stretchError; }
+  setPitchMode(mode) {
+    mode = mode === 'tape' ? 'tape' : 'keep';
+    if (mode === this.pitchMode) return;
+    this.pitchMode = mode;
+    if (this._wantStretch(this.rate)) this._ensureStretch();
+    if (this.playing && this.rate !== 1) {   // seamless switch at the clock's position
+      const when = this.ctx.currentTime + START_DELAY;
+      this._restartAt({ ctx: when, pos: this.positionAt(when), rate: this.rate });
+      this._tickLoop();
+    }
+    this._emit('pitchmode', mode);
+  }
+  _stretchModule() {
+    this._stretchImport ??= import(STRETCH_URL).then(m => m.default).catch(e => this._stretchFailed(e));
+    return this._stretchImport;
+  }
+  _stretchFailed(e) {
+    if (this.stretchError) return null;
+    this.stretchError = String(e?.message || e);
+    console.warn('time-stretcher unavailable, speed changes pitch:', this.stretchError);
+    this._emit('stretcherror', this.stretchError);
+    return null;
+  }
+  // one stretcher node per loaded buffer track, created on first need (each holds a copy of its track's samples);
+  // a track keeps playing as a source until its node is ready, then switches over in sync
+  _ensureStretch() {
+    for (const t of this.tracks.values()) {
+      if (!t.buffer || t.st) continue;
+      t.st = { node: null };
+      this._makeStretch(t).catch(e => { t.st = null; this._stretchFailed(e); });
+    }
+  }
+  async _makeStretch(t) {
+    const create = await this._stretchModule();
+    if (!create) { t.st = null; return; }
+    const b = t.buffer, node = await create(this.ctx, { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [Math.min(2, b.numberOfChannels)] });
+    const ms = this.stretchBlockMs[t.id];
+    if (ms) await node.configure({ blockMs: ms, intervalMs: ms / 4 });
+    const chans = [];
+    for (let c = 0; c < Math.min(2, b.numberOfChannels); c++) chans.push(b.getChannelData(c).slice());
+    await node.addBuffers(chans, chans.map(x => x.buffer));   // transferred, not copied again
+    node.connect(t.gain);
+    t.st.node = node;
+    if (this.playing && this._anchors.some(x => this._wantStretch(x.rate))) this._joinTrack(t);
   }
 
   // --- transport
@@ -212,9 +280,10 @@ export class AudioEngine {
   }
   // Rate change = restart every source at the exact position the clock reaches at `when`, at the new
   // rate. Sample-accurate (AudioParam automation of playbackRate would only be quantum-accurate).
-  // Note: AudioBufferSourceNode changes pitch with rate (tape-style).
+  // In 'keep' pitch mode the buffer tracks play through time-stretchers instead (see _startTrack).
   setRate(rate) {
     if (rate === this.rate) return;
+    if (this._wantStretch(rate)) this._ensureStretch();
     if (this.playing) {
       const when = this.ctx.currentTime + START_DELAY;
       const pos = this.positionAt(when);
@@ -881,6 +950,7 @@ const paint = r => r.style.setProperty('--p', `${100 * (r.value - r.min) / ((r.m
 const fmt = s => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`;
 const LOOP_PRESETS = [1, 2, 4, 8], LOOP_HINT_KEY = 'drumextract.loopHintSeen';
 const SPEED_MIN = 0.25, SPEED_MAX = 4, SPEED_SNAPS = [0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4], SPEED_SNAP_U = 0.012;
+const PITCH_MODE_KEY = 'drumextract.pitchMode';
 function h(tag, attrs = {}, ...kids) {
   const e = document.createElement(tag);
   for (const k in attrs) { if (k.startsWith('on')) e.addEventListener(k.slice(2), attrs[k]); else e.setAttribute(k, attrs[k]); }
@@ -950,6 +1020,18 @@ export async function createPlayer(root, opts) {
   speedVal.addEventListener('pointerup', e => {
     if (e.timeStamp - lastUp < 400) { setSpeed(1); lastUp = 0; } else lastUp = e.timeStamp;
   });
+  // pitch at speeds other than 1x: kept (time-stretched) or following the speed like tape; remembered
+  const pitchBtns = [['keep', 'Keep pitch', 'Other speeds keep the original pitch'], ['tape', 'Tape', 'Pitch follows the speed, like a tape machine']]
+    .map(([m, text, title]) => h('button', { type: 'button', 'data-mode': m, 'aria-pressed': 'false', title }, text));
+  const pitchSeg = h('span', { class: 'dx-pitchmode', role: 'group', 'aria-label': 'Pitch at other speeds' }, ...pitchBtns);
+  const setPitchMode = (m, save = true) => {
+    engine.setPitchMode(m);
+    for (const b of pitchBtns) b.setAttribute('aria-pressed', String(b.dataset.mode === engine.pitchMode));
+    if (save) try { localStorage.setItem(PITCH_MODE_KEY, engine.pitchMode); } catch (e) { /* private mode */ }
+  };
+  pitchBtns.forEach(b => b.addEventListener('click', () => setPitchMode(b.dataset.mode)));
+  setPitchMode((() => { try { return localStorage.getItem(PITCH_MODE_KEY); } catch (e) { return null; } })() || 'keep', false);
+  engine.on((type, err) => { if (type === 'stretcherror') pitchBtns[0].title = `Unavailable in this browser (${err}): speed changes pitch`; });
   const follow = h('button', { type: 'button', class: 'dx-follow', 'aria-pressed': 'true', title: 'Scroll the score with the music' }, 'Auto-scroll');
   const loopBtn = h('button', { type: 'button', class: 'dx-loop', 'aria-pressed': 'false',
     title: 'Loop the song, or a few bars: pick 1, 2, 4 or 8 bars, drag across the bar numbers, then drag the edges to change the range. L toggles, [ and ] move the range, Esc clears it.' }, 'Loop');
@@ -970,7 +1052,7 @@ export async function createPlayer(root, opts) {
   const mixer = h('div', { class: 'dx-mixer' });
   const scoreBox = h('div', { class: 'dx-scorebox' });
   const transport = h('div', { class: 'dx-transport' }, playBtn, posLabel, seekBar,
-    h('span', { class: 'dx-opts' }, h('label', { class: 'dx-speedbox' }, h('span', { class: 'dx-speedlbl' }, 'Speed'), speed, speedVal), loopBox, follow, volBox, status));
+    h('span', { class: 'dx-opts' }, h('label', { class: 'dx-speedbox' }, h('span', { class: 'dx-speedlbl' }, 'Speed'), speed, speedVal), pitchSeg, loopBox, follow, volBox, status));
   const abBox = h('div', { class: 'dx-abbox' });
   root.append(transport, h('div', { class: 'dx-listen' }, abBox, mixer), ...(opts.beforeScore ? [opts.beforeScore] : []), scoreBox);
 
@@ -1202,7 +1284,7 @@ export async function createPlayer(root, opts) {
   document.addEventListener('keydown', onKey);
 
   return {
-    engine, synth, score, waveform, loadMs, get masterDb() { return engine.volumeDb; }, setXfade, flipAB, setCompare, setSpeed, get speed() { return wantRate; }, get xfade() { return xfPos; }, xfGain: xf, get drumsDb() { return drumsDb; },
+    engine, synth, score, waveform, loadMs, get masterDb() { return engine.volumeDb; }, setXfade, flipAB, setCompare, setSpeed, get speed() { return wantRate; }, setPitchMode, get xfade() { return xfPos; }, xfGain: xf, get drumsDb() { return drumsDb; },
     get hits() { return hits; },
     setGrid(cells) { score.setGrid(cells); score.setHits(hits); if (loopRange) { loopRange = score.loopRange(); applyLoop(); } },   // settings change: audio untouched
     setLoop(on) { setLoopOn(on); }, setLoopBars(bars) { score.setLoopBars(bars, true); }, loopPreset, moveLoop, get loop() { return engine.loop; },
