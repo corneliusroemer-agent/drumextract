@@ -777,20 +777,40 @@ function finishRun() {
   $('drop').inert = false; $('urlform').inert = false; $('mchip').hidden = phoneLike();
 }
 // Cancel: end the worker (and with it the run); the file stays picked
-$('pr-cancel').addEventListener('click', () => {
+const cancelRun = () => {
   runs++;
   worker?.terminate(); worker = null;
   $('prog').hidden = true;
   finishRun();
-  $('go').focus();
-});
+};
+$('pr-cancel').addEventListener('click', () => { cancelRun(); $('go').focus(); });
 
 $('file').addEventListener('change', e => pick(e.target.files[0]));
 const drop = $('drop');
 $('choose').addEventListener('click', () => $('file').click());
-for (const ev of ['dragenter', 'dragover']) drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add('over'); });
-for (const ev of ['dragleave', 'drop']) drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove('over'); });
-drop.addEventListener('drop', e => pick(e.dataTransfer.files[0]));
+for (const ev of ['dragenter', 'dragover']) drop.addEventListener(ev, () => drop.classList.add('over'));
+for (const ev of ['dragleave', 'drop']) drop.addEventListener(ev, () => drop.classList.remove('over'));
+
+// a new song from anywhere: dropped on the page (any view) or Open file… in the song switcher. A song that is playing
+// stops, a run in progress is cancelled, and the new file is processed on its own (on a desktop).
+function loadFile(file) {
+  if (!file) return;
+  player?.engine.pause();
+  if ($('picked').classList.contains('busy')) cancelRun();
+  if (document.body.dataset.view !== 'home') location.hash = '#own';
+  else $('own').scrollIntoView({ block: 'start' });
+  pick(file, { auto: true });
+}
+const hasFiles = e => [...(e.dataTransfer?.types || [])].includes('Files');
+let dragDepth = 0;
+const veil = on => { $('dropveil').hidden = !on; if (!on) dragDepth = 0; };
+window.addEventListener('dragenter', e => { if (!hasFiles(e)) return; e.preventDefault(); dragDepth++; veil(true); });
+window.addEventListener('dragover', e => { if (!hasFiles(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; });
+window.addEventListener('dragleave', e => { if (!hasFiles(e)) return; if (--dragDepth <= 0 || !e.relatedTarget) veil(false); });
+window.addEventListener('drop', e => { if (!hasFiles(e)) return; e.preventDefault(); veil(false); loadFile(e.dataTransfer.files[0]); });
+window.addEventListener('dragend', () => veil(false));
+$('menu-open').addEventListener('click', () => { $('songmenu').open = false; $('menu-file').click(); });
+$('menu-file').addEventListener('change', e => { loadFile(e.target.files[0]); e.target.value = ''; });
 $('go').addEventListener('click', process);
 $('backend').addEventListener('change', () => { renderInfo(); if (picked) pick(picked.file); });
 

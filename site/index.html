@@ -116,6 +116,8 @@
           <summary>Switch song</summary>
           <div class="menu-pop menu-left">
             <ul id="songmenu-list"></ul>
+            <button type="button" id="menu-open" class="menu-item">Open file…<small>or drop one on the page</small></button>
+            <input id="menu-file" type="file" accept="audio/*,.mp3,.wav,.flac,.ogg,.opus,.m4a,.aac" class="sr-only" tabindex="-1" aria-hidden="true">
             <button type="button" id="shortcuts-item" class="menu-item">Keyboard shortcuts <kbd>?</kbd></button>
           </div>
         </details>
@@ -169,5 +171,6 @@
     <li><a href="THIRD_PARTY.md">Third-party licences</a></li>
   </ul>
 </footer>
+<div id="dropveil" class="dropveil" hidden><p>Drop to load this song</p></div>
 <script type="module" src="site.js"></script>
 </html>

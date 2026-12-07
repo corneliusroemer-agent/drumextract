@@ -299,3 +299,9 @@ button.stepbtn { width: 32px; height: 100%; border: 0; box-shadow: none; backgro
   body[data-view=job] { padding-bottom: calc(112px + env(safe-area-inset-bottom, 0px)); }
   .dx-segbox { order: 0; flex-basis: auto; } .dx-seg { width: auto; }
 }
+/* a file dragged over the page: one overlay over everything (fixed, so nothing moves); events pass through to the page */
+.dropveil { position: fixed; inset: 0; z-index: 100; display: flex; align-items: center; justify-content: center; pointer-events: none;
+  background: rgba(29, 78, 216, .10); border: 3px dashed #1d4ed8; }
+.dropveil[hidden] { display: none; }
+.dropveil p { margin: 0; padding: 14px 22px; border-radius: var(--r); background: #fff; box-shadow: 0 6px 24px rgba(24, 35, 51, .2); font-size: var(--fs-lg, 1.25rem); font-weight: 700; color: var(--ink); }
+.menu-item small { font-size: var(--fs-xs); color: var(--muted); font-weight: 500; }
