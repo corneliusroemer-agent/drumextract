@@ -16,7 +16,7 @@ INSTRUMENT = """
 window.__src = [];
 const st = AudioBufferSourceNode.prototype.start, sp = AudioBufferSourceNode.prototype.stop;
 AudioBufferSourceNode.prototype.start = function (when = 0, offset = 0, ...r) {
-  window.__src.push({ node: this, when, offset, rate: this.playbackRate.value, stops: [] }); this.__rec = window.__src[window.__src.length - 1];
+  const pre = this.pre || 0, rate = this.playbackRate.value; window.__src.push({ node: this, when: when + pre, offset: offset + pre * rate, rate, stops: [] }); this.__rec = window.__src[window.__src.length - 1];
   return st.call(this, when, offset, ...r); };
 AudioBufferSourceNode.prototype.stop = function (when = 0) { this.__rec?.stops.push(when); return sp.call(this, when); };
 """
@@ -152,7 +152,7 @@ with sync_playwright() as pw:
     ev("player.score.clearLoop(); player.setLoop(false); player.engine.seek(30)"); time.sleep(0.5)
     xs = ev("""() => new Promise(res => { const out = [], t0 = performance.now();
       const f = () => { const s = player.score, row = s.rows[s.cellRow[Math.max(0, s._cur)]];
-        const m = /translateX\\(([-\\d.]+)px\\)/.exec(row.ph.style.transform); out.push([s.cellRow[Math.max(0, s._cur)], m ? +m[1] : null, performance.now()]);
+        out.push([s.cellRow[Math.max(0, s._cur)], s.phX, performance.now()]);
         if (performance.now() - t0 < 5000) requestAnimationFrame(f); else res(out); };
       requestAnimationFrame(f); })""")
     d = [(y[1] - x[1]) / ((y[2] - x[2]) / (1000 / 60)) for x, y in zip(xs, xs[1:]) if x[0] == y[0] and x[1] is not None and y[1] is not None and y[1] > 0 and x[1] > 0]
@@ -160,7 +160,8 @@ with sync_playwright() as pw:
     mean, sd = statistics.mean(d), statistics.pstdev(d)
     stalls = sum(1 for p_, q_ in zip(d, d[1:]) if abs(p_) < 1e-6 and q_ > 1.5 * mean)
     print(f"INFO playhead: {len(xs)} frames, {mean:.3f} px per 60 Hz frame, sd {sd:.3f} ({100 * sd / mean:.1f} %), {stalls} stalls followed by a double step")
-    check("playhead moves with a transform on a line at x = 0", ev("player.score.rows[0].ph.getAttribute('x1')") == "0")
+    check("playhead: one HTML element over the score, moved with translate3d", ev("document.querySelectorAll('.dx-playhead').length") == 1
+          and ev("document.querySelector('.dx-playhead').tagName") == "DIV" and "translate3d" in ev("document.querySelector('.dx-playhead').style.transform"))
     check("playhead steps are even (sd < 15 % of the mean, no stall + double step)", sd < 0.15 * mean and stalls == 0, f"sd {sd:.3f}, mean {mean:.3f}, {stalls} stalls")
     check("no grey cell highlight", ev("document.querySelectorAll('.dx-hl').length") == 0)
     ev("player.engine.pause()")

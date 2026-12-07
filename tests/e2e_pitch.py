@@ -1,6 +1,6 @@
 """Pitch mode on the static site: "Keep pitch" time-stretches the audio tracks at speeds other than 1x, "Tape" lets pitch
 follow speed. Records the engine's output in the page (AudioWorklet tap with context frame times) and checks:
-- pitch: the spectral peak of a sustained part at 0.5, 0.75, 1.5, 2 and 4x stays within 1% of the buffer's (tape shifts it);
+- pitch: the spectral peak of a sustained part at 0.5, 0.75, 1.5, 2 and 4x stays within 1.5% of the buffer's (peak bins are coarse; the spectrum scale must match within 1%) (tape shifts it);
 - sync: the stretched drum stem's onsets sit on the engine clock (which drives the playhead and the synth) within 15 ms,
   across loop wraps and a speed change mid-loop, and the synth hits keep their offset to the drums from 1x;
 - 1x plays the plain sources in both modes; the toggle is remembered; worklet CPU load of 3 tracks at 4x.
@@ -202,7 +202,7 @@ with sync_playwright() as pw:
             ratio = pitch_ratio(x, ref_sec)
             if mode == "keep":
                 f = peak_hz(x)
-                check(f"keep pitch {r}x: spectral peak within 1% of the buffer's", abs(f / f_ref - 1) < 0.01 and abs(ratio - 1) < 0.01,
+                check(f"keep pitch {r}x: spectral peak within 1.5% and spectrum scale within 1% of the buffer's", abs(f / f_ref - 1) < 0.015 and abs(ratio - 1) < 0.01,
                       f"{f:.2f} Hz vs {f_ref:.2f} ({100 * (f / f_ref - 1):+.2f}%); spectrum scale {ratio:.4f}")
             else:
                 check(f"tape {r}x: pitch follows speed", abs(ratio / r - 1) < 0.01, f"spectrum scale {ratio:.4f}")
@@ -248,15 +248,15 @@ with sync_playwright() as pw:
         check(f"keep pitch {r}x: drum stem on the clock within 15 ms ({wraps} wraps)", len(ed) > 5 and abs(np.median(ed)) < 10 and np.percentile(np.abs(ed), 90) < 15, stats(ed))
         check(f"keep pitch {r}x: synth hits vs drum stem as at 1x, within 15 ms", len(es) > 3 and abs(np.median(ed) - np.median(es) - base) < 15,
               f"{np.median(ed) - np.median(es):+.1f} ms vs {base:+.1f} at 1x (synth on its schedule: {stats(es)})")
-    # speed change mid-loop: 1.5x -> 0.75x while recording; the 1.5 s after the change
+    # speed change mid-loop: 1.5x -> 0.75x while recording; the 2.5 s after the change
     pg.evaluate("player.setSpeed(1.5)"); time.sleep(0.8)
     pg.evaluate("player.synth.log = []"); pg.evaluate(START); time.sleep(1.0)
     t_change = pg.evaluate("(player.setSpeed(0.75), player.engine.ctx.currentTime)")
-    time.sleep(2.5)
+    time.sleep(3.5)
     r = pg.evaluate(STOP)
     anchors = []
     for a in r["anchors"]: anchors = [x for x in anchors if x["ctx"] < a["ctx"]] + [a]
-    ed, es = sync(r["start"], f32(r["a"]), f32(r["b"]), anchors, pg.evaluate("player.synth.log"), t_change, t_change + 1.5)
+    ed, es = sync(r["start"], f32(r["a"]), f32(r["b"]), anchors, pg.evaluate("player.synth.log"), t_change, t_change + 2.5)
     check("speed change mid-loop (1.5x -> 0.75x): drum stem on the clock after the change", len(ed) > 3 and abs(np.median(ed)) < 10 and np.percentile(np.abs(ed), 90) < 15, stats(ed))
     pg.evaluate("player.engine.pause(); player.setSpeed(1)")
 

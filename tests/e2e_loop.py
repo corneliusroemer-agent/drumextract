@@ -18,7 +18,7 @@ INSTRUMENT = """
 window.__src = [];
 const st = AudioBufferSourceNode.prototype.start, sp = AudioBufferSourceNode.prototype.stop;
 AudioBufferSourceNode.prototype.start = function (when = 0, offset = 0, ...r) {
-  window.__src.push({ node: this, when, offset, rate: this.playbackRate.value, stops: [] }); this.__rec = window.__src[window.__src.length - 1];
+  const pre = this.pre || 0, rate = this.playbackRate.value; window.__src.push({ node: this, when: when + pre, offset: offset + pre * rate, rate, stops: [] }); this.__rec = window.__src[window.__src.length - 1];
   return st.call(this, when, offset, ...r); };
 AudioBufferSourceNode.prototype.stop = function (when = 0) { this.__rec?.stops.push(when); return sp.call(this, when); };
 """
