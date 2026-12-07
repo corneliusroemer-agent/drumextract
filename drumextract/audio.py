@@ -39,8 +39,39 @@ def separate(src: Path, workdir: Path, progress=lambda f: None, model: str = "ht
     """
     out = workdir / "demucs"
     env = dict(os.environ, OMP_NUM_THREADS=str(threads), MKL_NUM_THREADS=str(threads))
-    cmd = [sys.executable, "-m", "demucs", "-n", model, "--two-stems", "drums", "-d", "cpu",
-           "--shifts", str(shifts), "--overlap", str(overlap), "-o", str(out), str(src)]
+    python = os.environ.get("DRUMEXTRACT_DEMUCS_PYTHON", sys.executable)
+    devices = [demucs_device()]
+    if devices[0] != "cpu":
+        devices.append("cpu")  # fall back if the accelerator fails (e.g. MPS on old torch)
+    for device in devices:
+        cmd = [python, "-m", "demucs", "-n", model, "--two-stems", "drums", "-d", device,
+               "--shifts", str(shifts), "--overlap", str(overlap), "-o", str(out), str(src)]
+        try:
+            return _run_demucs(cmd, env, progress, out, model, src, workdir)
+        except RuntimeError:
+            shutil.rmtree(out, ignore_errors=True)
+            if device == devices[-1]:
+                raise
+
+
+def demucs_device() -> str:
+    """DRUMEXTRACT_DEVICE (cpu, mps, cuda) or auto: CUDA, then Apple MPS, then CPU."""
+    want = os.environ.get("DRUMEXTRACT_DEVICE", "auto")
+    if want != "auto":
+        return want
+    try:
+        import torch
+        if torch.cuda.is_available():
+            return "cuda"
+        if torch.backends.mps.is_available():
+            return "mps"
+    except Exception:
+        pass
+    return "cpu"
+
+
+def _run_demucs(cmd, env, progress, out, model, src, workdir):
+    env = dict(env, PYTORCH_ENABLE_MPS_FALLBACK="1")
     proc = subprocess.Popen(cmd, stderr=subprocess.PIPE, stdout=subprocess.DEVNULL, env=env)
     tail = b""
     buf = b""
