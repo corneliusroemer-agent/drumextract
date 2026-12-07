@@ -23,16 +23,17 @@
     </div>
     <div class="card" id="own">
       <h2>Your own song</h2>
+      <p class="muted mstat"><span id="models"></span> <button id="mbtn" type="button" class="linkbtn" hidden></button></p>
       <label id="drop" class="drop" tabindex="0">
         <input id="file" type="file" accept="audio/*,.mp3,.wav,.flac,.ogg,.opus,.m4a,.aac" hidden>
         <b>Drop an audio file here</b> or <u>choose one</u>
         <small><b>Nothing is uploaded:</b> your audio never leaves your browser. Separation, transcription and beat tracking all run on this device.</small>
       </label>
+      <details id="local-info" class="localinfo"><summary>Running locally</summary><pre id="li-body"></pre></details>
       <div class="ownrow">
         <span id="dev" class="muted">checking this browser…</span>
         <label class="muted">Backend <select id="backend"><option value="auto">auto</option><option value="webgpu">WebGPU</option><option value="wasm">WASM (CPU)</option></select></label>
       </div>
-      <p id="models" class="muted"></p>
       <div id="picked" hidden>
         <p><b id="pk-name"></b> <span id="pk-info" class="muted"></span></p>
         <p id="pk-warn" class="warn" hidden></p>

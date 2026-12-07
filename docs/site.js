@@ -147,23 +147,133 @@ async function initOwn() {
     cfg.modelBase = abs(cfg.modelBase || 'models/');
     cfg.fileBases = Object.fromEntries(Object.entries(cfg.fileBases || {}).map(([k, v]) => [k, abs(v)]));
     manifest = await mc.loadManifest('models/manifest.json', { modelBase: cfg.modelBase, fileBases: cfg.fileBases || {} });
-  } catch (e) { $('models').textContent = `Models unavailable: ${e.message}`; }
+  } catch (e) { $('models').textContent = `Models unavailable: ${e.message}`; pf.state = 'error'; }
   dev = await deviceInfo();
   const iso = isolation({ maxThreads: Math.min(navigator.hardwareConcurrency || 4, 8) });
   dev.threads = iso.threads;
   const parts = [dev.webgpu ? 'WebGPU available' : 'no WebGPU (CPU only)',
     iso.isolated ? `WASM ${iso.threads} threads` : `WASM single-threaded (${iso.reason})`];
-  if (dev.mobile) parts.push('phones and tablets: the demo songs work, processing your own song needs a desktop browser');
+  if (phoneLike()) parts.push('this looks like a phone: the demo songs work, processing your own song is meant for a desktop browser');
   $('dev').textContent = parts.join(' · ');
   await showModelStatus();
+  schedulePrefetch();
+}
+
+// ---- model prefetch: download in the background when the connection is probably unmetered ----
+// pf.state: 'checking' | 'ready' | 'downloading' | 'lazy' (download on start) | 'cancelled' | 'error'
+const pf = { state: 'checking', done: 0, total: 0, reason: '', ctrl: null, promise: null, listeners: new Set(), quotaLow: false };
+window.dxPrefetch = pf;   // for tests
+const CANCEL_KEY = 'drumextract-prefetch-cancelled';
+
+// Phone vs desktop from the viewport: narrow, or portrait with a touch pointer, counts as a phone
+// (no eager model download; processing offered with a warning). Thresholds in CSS px.
+const PHONE_MAX_WIDTH = 768, PORTRAIT_MAX_ASPECT = 1;
+function phoneLike() {
+  const w = window.innerWidth, h = window.innerHeight, coarse = matchMedia('(pointer: coarse)').matches;
+  return !!dev?.mobile || w < PHONE_MAX_WIDTH || (coarse && w / h < PORTRAIT_MAX_ASPECT);
+}
+
+// Unmetered-connection and capable-device heuristics. Returns '' when prefetching is OK, else the reason.
+function prefetchBlocker() {
+  if (q.get('prefetch') === '0') return 'disabled by ?prefetch=0';
+  if (localStorage.getItem(CANCEL_KEY)) return 'you cancelled it earlier';
+  const c = navigator.connection;
+  if (c?.saveData) return 'data saver is on';
+  if (c?.type === 'cellular') return 'cellular connection';
+  if (c?.effectiveType && c.effectiveType !== '4g') return `slow connection (${c.effectiveType})`;
+  if (phoneLike()) return 'phone-sized screen';
+  if (!dev?.webgpu && dev?.memoryGB != null && dev.memoryGB < 4) return 'low-memory device';
+  if (pf.quotaLow) return 'too little free storage';
+  return '';
+}
+
+let lastStats = null;
+function renderInfo() {
+  if (!dev) return;
+  const a = dev.adapter, mb = n => mc.formatBytes(n);
+  const used = lastStats ? lastStats.backend : backendGuess();
+  const backend = used === 'webgpu' ? 'WebGPU' : (lastStats ? lastStats.numThreads > 1 : dev.isolated) ? 'WASM threaded' : 'WASM single-threaded';
+  const model = pf.state === 'ready' ? `cached (${mb(pf.total)})` : pf.state === 'downloading' ? `downloading ${Math.floor(100 * pf.done / pf.total)}% of ${mb(pf.total)}` : `not downloaded (${mb(pf.total)})`;
+  const lines = [
+    `Backend: ${backend}${lastStats ? ' (last run)' : ' (expected)'}`,
+    `GPU: ${dev.webgpu && a ? [a.vendor, a.architecture, a.description, a.device].filter(Boolean).join(' · ') || 'WebGPU adapter (no details exposed)' : 'no WebGPU adapter'}`,
+    `CPU threads for WASM: ${dev.threads} of ${dev.cores}`,
+    `crossOriginIsolated: ${window.crossOriginIsolated ? 'yes' : 'no'}`,
+    `Model: ${model}`,
+  ];
+  if (lastStats) {
+    const t = lastStats.timings;
+    lines.push(`Last run (${fmtDur(lastStats.duration)} of audio): model ${fmtSec(t.model)} · separate ${fmtSec(t.separate)} · transcribe ${fmtSec(t.transcribe)} · beats ${fmtSec(t.beats)} · total ${fmtSec(lastStats.wallMs)}`);
+  }
+  lines.push('Everything runs in this tab; your audio is never uploaded.');
+  $('li-body').textContent = lines.join('\n');
+}
+
+function renderModelStatus() {
+  const size = mc.formatBytes(pf.total), btn = $('mbtn');
+  const set = (text, label) => { $('models').textContent = text; btn.hidden = !label; if (label) btn.textContent = label; };
+  if (pf.state === 'ready') set(`Model ready (${size}, cached in this browser).`);
+  else if (pf.state === 'downloading') set(`Model: downloading ${Math.floor(100 * pf.done / pf.total)}% of ${size} in the background.`, 'cancel');
+  else if (pf.state === 'cancelled') set(`Model download cancelled: it will download when you start (${size}, once).`, 'download now');
+  else if (pf.state === 'error') set(`Model download failed (${pf.reason}): it will retry when you start (${size}).`, 'retry');
+  else if (pf.state === 'lazy') set(`Model: will download when you start (${size}, once; then cached).${pf.reason ? ` Not downloaded in advance: ${pf.reason}.` : ''}`, 'download now');
+  else set('Model: checking cache…');
+  if (pf.quotaLow) $('models').textContent += ' Warning: the browser reports too little free storage to cache it.';
+  renderInfo();
 }
 
 async function showModelStatus() {
   if (!manifest) return;
   const s = await mc.status(manifest);
-  $('models').textContent = s.bytesToDownload
-    ? `First run downloads the models once (${mc.formatBytes(s.bytesToDownload)}); they are kept in this browser's cache for later visits.${s.fitsInQuota === false ? ' Warning: the browser reports too little free storage to cache them.' : ''}`
-    : `Models are cached in this browser (${mc.formatBytes(s.totalBytes)}): no download needed.`;
+  pf.total = s.totalBytes; pf.quotaLow = s.fitsInQuota === false;
+  if (pf.state === 'downloading') return renderModelStatus();
+  if (!s.bytesToDownload) pf.state = 'ready';
+  else if (pf.state === 'checking' || pf.state === 'ready') pf.state = 'lazy';
+  renderModelStatus();
+}
+
+function startPrefetch({ manual = false } = {}) {
+  if (!manifest || pf.state === 'downloading' || pf.state === 'ready') return pf.promise;
+  if (manual) localStorage.removeItem(CANCEL_KEY);
+  pf.ctrl = new AbortController(); pf.state = 'downloading'; pf.done = 0;
+  renderModelStatus();
+  pf.promise = (async () => {
+    const names = Object.keys(manifest.files);
+    let base = 0;
+    try {
+      for (const n of names) {
+        // getModel stores the cache entry only after the whole body arrived and its sha256 matches the manifest
+        await mc.getModel(manifest, n, { signal: pf.ctrl.signal, priority: manual ? 'auto' : 'low', onProgress: (d) => {
+          pf.done = base + d; renderModelStatus(); for (const f of pf.listeners) f(pf.done, pf.total);
+        } });
+        base += manifest.files[n].size;
+      }
+      pf.state = 'ready';
+    } catch (e) {
+      if (pf.ctrl.signal.aborted) pf.state = 'cancelled';
+      else { pf.state = 'error'; pf.reason = String(e.message || e).slice(0, 120); }
+    }
+    renderModelStatus();
+    return pf.state;
+  })();
+  return pf.promise;
+}
+
+$('mbtn').addEventListener('click', () => {
+  if (pf.state === 'downloading') { localStorage.setItem(CANCEL_KEY, '1'); pf.ctrl.abort(); }
+  else startPrefetch({ manual: true });
+});
+
+function schedulePrefetch() {
+  const go = () => {
+    if (pf.state !== 'lazy') return;
+    pf.reason = prefetchBlocker();
+    if (pf.reason) { renderModelStatus(); return; }
+    startPrefetch();
+  };
+  const idle = () => (window.requestIdleCallback ? requestIdleCallback(go, { timeout: 10000 }) : setTimeout(go, 2000));
+  const afterLoad = () => setTimeout(idle, Number(q.get('prefetchDelay') ?? 1500));   // let the page and demo audio load first
+  if (document.readyState === 'complete') afterLoad(); else window.addEventListener('load', afterLoad, { once: true });
 }
 
 async function pick(file) {
@@ -183,6 +293,7 @@ async function pick(file) {
     const warn = [];
     if (buf.duration > 20 * 60) warn.push(`Very long file (${Math.round(min)} min): it needs several GB of memory and will likely crash the tab. Trim it first.`);
     else if (buf.duration > 8 * 60) warn.push(`Long file (${Math.round(min)} min): processing needs about ${(min * 0.15 + 1).toFixed(1)} GB of memory; close other tabs.`);
+    if (phoneLike()) warn.push('This looks like a phone or a small window: processing needs about 1–2 GB of memory and may crash the tab or take very long. The demo songs above work everywhere.');
     if (backendGuess() === 'wasm1') warn.push('Without WebGPU or threads this runs on one CPU core and is slow.');
     if (warn.length) { $('pk-warn').textContent = warn.join(' '); $('pk-warn').hidden = false; }
     $('go').disabled = false;
@@ -219,6 +330,12 @@ async function process() {
   $('pr-backend').textContent = want === 'auto' ? 'choosing backend…' : backendLabel(want === 'webgpu' ? 'webgpu' : 'wasm', dev?.threads || 1);
   const t0 = performance.now();
   const tick = setInterval(() => { $('pr-elapsed').textContent = `elapsed ${fmtSec(performance.now() - t0)}`; }, 200);
+  if (pf.state === 'downloading') {   // finish the background download instead of starting a second one
+    rows.download.classList.add('active');
+    const upd = (d, t) => { rows.download.querySelector('progress').value = d / t; rows.download.querySelector('.ms').textContent = `${(d / 1e6).toFixed(0)}/${(t / 1e6).toFixed(0)} MB`; };
+    upd(pf.done, pf.total); pf.listeners.add(upd);
+    await pf.promise; pf.listeners.delete(upd);
+  }
   const left = buf.getChannelData(0).slice(), right = (buf.numberOfChannels > 1 ? buf.getChannelData(1) : buf.getChannelData(0)).slice();
   const w = getWorker(want);
   let stageT = performance.now(), active = null;
@@ -256,6 +373,7 @@ async function process() {
     const toBuf = ([L, R]) => { const b = new AudioBuffer({ numberOfChannels: 2, length: L.length, sampleRate: 44100 }); b.copyToChannel(L, 0); b.copyToChannel(R, 1); return b; };
     const stats = { backend: r.backend, numThreads: r.numThreads, isolated: r.isolated, timings: r.timings, wallMs: Math.round(total), duration: buf.duration, hits: r.hits.length, cacheSource: r.cacheSource };
     window.lastRun = { ...stats, hitsList: r.hits, analysis: r.analysis };
+    lastStats = stats; renderInfo();
     console.log('drumextract run', stats);
     local = {
       key: `edits:file:${hash}`, title: file.name.replace(/\.[^.]+$/, ''),
@@ -281,7 +399,7 @@ for (const ev of ['dragenter', 'dragover']) drop.addEventListener(ev, e => { e.p
 for (const ev of ['dragleave', 'drop']) drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove('over'); });
 drop.addEventListener('drop', e => pick(e.dataTransfer.files[0]));
 $('go').addEventListener('click', process);
-$('backend').addEventListener('change', () => { if (picked) pick(picked.file); });
+$('backend').addEventListener('change', () => { renderInfo(); if (picked) pick(picked.file); });
 
 async function route() {
   if (player) { player.destroy(); player = null; }

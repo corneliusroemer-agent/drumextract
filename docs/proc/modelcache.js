@@ -92,7 +92,7 @@ export async function sha256Hex(buf) {
 // Returns an ArrayBuffer with the model bytes. From the cache when present, else downloaded with
 // progress, verified against the manifest sha256 and stored. Result field `source` on the returned
 // info object says which ("cache" | "network"); `stored` says whether it went into the cache.
-export async function getModel(manifest, name, { onProgress, signal, verifyCached = false, info = {} } = {}) {
+export async function getModel(manifest, name, { onProgress, signal, priority, verifyCached = false, info = {} } = {}) {
   const e = entry(manifest, name);
   const c = await openCache();
   if (c) {
@@ -108,7 +108,7 @@ export async function getModel(manifest, name, { onProgress, signal, verifyCache
       await c.delete(e.key); // truncated or corrupt: fetch again
     }
   }
-  const buf = await download(e, { onProgress, signal });
+  const buf = await download(e, { onProgress, signal, priority });
   const got = await sha256Hex(buf);
   if (got !== e.sha256) throw new Error(`${name}: sha256 mismatch (got ${got}, manifest ${e.sha256})`);
   let stored = false, storeError = null;
@@ -127,8 +127,8 @@ export async function getModel(manifest, name, { onProgress, signal, verifyCache
 // Streams into one preallocated buffer of manifest size. Content-Length is not used as the total:
 // GitHub Pages gzips .onnx/.wasm, so Content-Length is the compressed size while the stream
 // yields decompressed bytes.
-async function download(e, { onProgress, signal }) {
-  const r = await fetch(e.url, { signal, cache: "no-store", credentials: "omit", mode: "cors" });
+async function download(e, { onProgress, signal, priority }) {
+  const r = await fetch(e.url, { signal, cache: "no-store", credentials: "omit", mode: "cors", ...(priority ? { priority } : {}) });
   if (!r.ok) throw new Error(`${e.name}: HTTP ${r.status} from ${e.url}`);
   const out = new Uint8Array(e.size);
   let done = 0;
