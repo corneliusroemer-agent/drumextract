@@ -63,6 +63,7 @@
       <ul id="demos" class="songlist"></ul>
       <div id="mine-block" hidden>
         <h3 class="minehead">Your songs on this device</h3>
+        <ol id="linkq" class="linkq" aria-label="Links being loaded" hidden></ol>
         <ul id="mine" class="songlist mine"></ul>
       </div>
     </section>
@@ -78,9 +79,9 @@
         <p class="drop-note">MP3, WAV, FLAC, OGG or M4A</p>
       </div>
       <form id="urlform" class="urlform">
-        <label for="url">Or paste a link to an MP3 file</label>
-        <div class="urlrow"><input id="url" type="url" inputmode="url" placeholder="https://…/song.mp3" aria-describedby="url-help" autocomplete="off"><button type="submit" id="url-go">Load</button></div>
-        <p class="urlhelp" id="url-help">A direct link to the audio file: MP3, or WAV, FLAC, M4A.</p>
+        <label for="url">Or paste a link to an MP3 file (or several)</label>
+        <div class="urlrow"><textarea id="url" rows="1" inputmode="url" placeholder="https://…/song.mp3" aria-describedby="url-help" autocomplete="off" spellcheck="false"></textarea><button type="submit" id="url-go">Load</button></div>
+        <p class="urlhelp" id="url-help">A direct link to the audio file: MP3, or WAV, FLAC, M4A. Several links (one per line, or separated by spaces or commas) are processed one after another.</p>
         <p id="url-msg" class="warn" role="status"></p>
       </form>
       <p id="phone-note" class="phone-note" hidden>On a phone your own song is slow and needs a lot of memory; a desktop browser works best. The demos above play anywhere.</p>

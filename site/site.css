@@ -82,7 +82,16 @@ button.linkbtn:hover { background: none; }
 .urlform { margin: 18px 0 0; }
 .urlform label { display: block; font-size: var(--fs-sm); font-weight: 600; margin-bottom: 6px; }
 .urlrow { display: flex; gap: 8px; }
-.urlrow input { flex: 1; min-width: 0; max-width: 560px; }
+.urlrow textarea { flex: 1; min-width: 0; max-width: 560px; resize: none; font: inherit; font-size: var(--fs-sm); line-height: 20px; color: var(--ink);
+  min-height: var(--ctl-h); padding: 6px 8px; box-sizing: border-box; border: 1px solid var(--line-2); border-radius: var(--r-sm);
+  background: var(--surface); box-shadow: var(--shadow-sm); white-space: pre; overflow: hidden auto; }
+.urlrow { align-items: flex-start; }
+.linkq { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 4px; font-size: var(--fs-sm); }
+.linkq li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: baseline; padding: 6px 10px; border-radius: 8px; background: rgba(0, 0, 0, .03); }
+.linkq .lq-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.linkq .lq-state { color: var(--muted); font-variant-numeric: tabular-nums; text-align: right; }
+.linkq li[data-state=error] .lq-state { color: var(--warn, #b45309); white-space: normal; max-width: 36em; }
+.linkq li[data-state=done] .lq-state { color: var(--ink-2); }
 .urlhelp { margin: 6px 0 0; font-size: var(--fs-xs); color: var(--muted); }
 #url-msg { margin: 6px 0 0; font-size: var(--fs-sm); }
 #url-msg:empty { display: none; }
@@ -183,6 +192,7 @@ button, select, input, summary, a { touch-action: manipulation; }
 .menu-item:hover { background: var(--tint); }
 .menu-item[aria-current=page] { font-weight: 700; }
 .menu-item[aria-current=page]::after { content: "playing"; font-size: var(--fs-xs); font-weight: 500; color: var(--muted); }
+.menu-queued, .menu-queued:hover { cursor: default; background: none; color: var(--muted); }
 .songmenu #shortcuts-item { margin-top: 4px; border-top: 1px solid var(--line); border-radius: 0 0 var(--r-sm) var(--r-sm); }
 .menu-pop.menu-left { left: 0; right: auto; }
 .jobtitle { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px 20px; flex-wrap: wrap; }

@@ -96,7 +96,8 @@ with sync_playwright() as pw:
 
     # --- open from a link
     pg.fill("#url", "not a link"); pg.click("#url-go")
-    check("a non-address is refused by the field", not ev("document.querySelector('#url').validity.valid") and pg.text_content("#url-msg") == "")
+    pg.wait_for_function("document.querySelector('#url-msg').textContent !== ''")
+    check("a non-address is refused", pg.text_content("#url-msg") == "That is not a web address (it should start with https://).", pg.text_content("#url-msg"))
     pg.fill("#url", BASE + "no-such-file.mp3"); pg.click("#url-go")
     pg.wait_for_function("document.querySelector('#url-msg').textContent.startsWith('The server')")
     check("a link that fails says what the server answered", pg.text_content("#url-msg") == "The server answered 404: Couldn't load that link. Download the file and drop it here instead.", pg.text_content("#url-msg"))
