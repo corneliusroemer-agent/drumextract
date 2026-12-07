@@ -219,6 +219,23 @@ button.stepbtn { width: 32px; height: 100%; border: 0; box-shadow: none; backgro
   .dx-master { width: 150px; height: 28px; }
   .dx-volbtn { width: 36px; height: 32px; }
   .dx-scorebox { height: calc(100svh - 160px); min-height: 230px; overflow: auto; padding: 0 2px; }
+  /* loop: Loop opens a popover with the presets; the range label floats above the bar (the transport is their box) */
+  .dx-loopbox, .dx-opts { position: static; }
+  .dx-presets { display: none; position: absolute; bottom: calc(100% + 10px); left: 10px; right: 10px; z-index: 12; flex-direction: column; align-items: stretch; gap: 8px;
+    padding: 12px; background: #fff; border: 1px solid var(--line); border-radius: var(--r); box-shadow: 0 6px 20px rgba(24, 35, 51, .18); }
+  .dx-loopbox.open .dx-presets { display: flex; }
+  .dx-poptitle { display: block; font-size: var(--fs-xs); font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+  .dx-presetrow { display: flex; padding: 3px; gap: 3px; }
+  .dx-preset { flex: 1; height: 40px; font-size: var(--fs); }
+  .dx-presetunit { display: inline; padding: 0 8px; font-size: var(--fs-sm); }
+  .dx-looplabel .dx-lllong { display: inline; } .dx-looplabel .dx-llshort { display: none; }
+  .dx-popitem { display: flex; height: 40px; }
+  .dx-popitem[aria-pressed=true] { background: var(--tint); border-color: var(--line-2); color: var(--ink); }
+  .dx-looplabel { position: absolute; bottom: calc(100% + 8px); left: 50%; transform: translateX(-50%); z-index: 11; height: 40px; padding: 0 4px;
+    box-shadow: 0 4px 14px rgba(24, 35, 51, .18); font-size: var(--fs); }
+  .dx-looplabel button { width: 34px; height: 34px; font-size: 20px; }
+  .dx-loophint { top: auto; bottom: calc(100% + 56px); left: 50%; transform: translateX(-50%); animation: none; }
+  .dx-loophint::before { bottom: auto; top: 100%; left: 50%; margin-left: -6px; border-bottom-color: transparent; border-top-color: var(--ink); }
 }
 /* landscape phone: room for the whole transport on one line */
 @media (pointer: coarse) and (max-height: 500px) and (min-width: 560px) {

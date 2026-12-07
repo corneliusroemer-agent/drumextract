@@ -453,6 +453,8 @@ export class Score {
     const coarse = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
     minCellW ??= coarse ? 21 : 8; laneH ??= coarse ? 26 : 19; labelW ??= coarse ? 36 : 66;
     Object.assign(this, { container, barsPerRow, maxBarsPerRow, minCellW, laneH, waveH, labelW, lanes, onEdit, onSeek });
+    this.headH = coarse ? 32 : 16;    // bar-number strip; on touch tall enough for the loop handles' 32 px targets
+    this.handleW = coarse ? 32 : 14;  // hit width of a loop-edge handle
     this.cells = []; this.hits = []; this.waveform = null;
     this.follow = true;
     this._cur = -2; this._curRow = -1;
@@ -501,7 +503,7 @@ export class Score {
     if (!this.cells.length) return;
     const W = this._width();
     this.W = W;
-    const head = 16, gridH = this.lanes.length * this.laneH;
+    const head = this.headH, gridH = this.lanes.length * this.laneH;
     this.head = head; this.gridH = gridH;
     const H = head + gridH + this.waveH + 6;
     // group cells into bars, bars into rows
@@ -563,72 +565,144 @@ export class Score {
         el(svg, 'circle', { cx: 6, cy: yc, r: 3.5, class: `dx-dot dx-dot-${lane}` });
         el(svg, 'text', { x: 14, y: yc + 4, class: 'dx-lane' }, longNames ? LANE_NAMES[lane] : lane);
       });
-      rowBars.forEach((cellsOfBar, j) => el(svg, 'text', { x: this.labelW + j * barW + 3, y: 11, class: 'dx-barno' }, this.barLabel(this.cells[cellsOfBar[0]].bar)));
+      rowBars.forEach((cellsOfBar, j) => el(svg, 'text', { x: this.labelW + j * barW + 3, y: head - 5, class: 'dx-barno' }, this.barLabel(this.cells[cellsOfBar[0]].bar)));
       // waveform under the grid, on the same time->x mapping as the cells
       const wave = el(svg, 'path', { class: 'dx-wave' });
       const hitsG = el(svg, 'g', { class: 'dx-hits' });
       const ph = el(svg, 'line', { x1: -10, x2: -10, y1: head - 4, y2: H - 2, class: 'dx-playhead' });
+      const handleG = el(svg, 'g', { class: 'dx-handles' });   // on top: the loop-edge handles take pointer events first
       this.container.appendChild(svg);
       const rbars = rowBars.map((cellsOfBar, j) => ({ bar: this.cells[cellsOfBar[0]].bar, x0: this.labelW + j * barW, x1: this.labelW + (j + 1) * barW }));
-      this.rows.push({ svg, idx, hl, ph, wave, hitsG, loopG, bars: rbars, x0: this.labelW, x1: xEnd });
+      this.rows.push({ svg, idx, hl, ph, wave, hitsG, loopG, handleG, bars: rbars, x0: this.labelW, x1: xEnd, gi: b0, barW });
     }
+    this.barNums = bars.map(cs => this.cells[cs[0]].bar);
     this._drawWaves();
     this._drawLoop();
     this._assign();
     this._drawAllHits();
     this.renderMs = performance.now() - t0;
   }
-  // ---- loop range: selected by dragging across the bar numbers (mouse), shift-click, or long-press + drag (touch)
+  // ---- loop range. Set by dragging across the bar numbers (mouse), shift-click, long-press + drag (touch), or by
+  // dragging the handles on the range's edges. Every drag works across rows: the bar under the pointer comes from the
+  // rows' geometry, not from the element under it, and the score scrolls when the pointer nears the top or bottom edge.
   _barAt(row, x) { for (const b of row.bars) if (x >= b.x0 && x < b.x1) return b.bar; return null; }
-  _headerBarAt(cx, cy) {   // bar number under a client point in any row's header (or anywhere in the row while dragging)
-    const svg = document.elementFromPoint(cx, cy)?.closest?.('svg.dx-row');
-    if (!svg || !this.container.contains(svg)) return null;
-    const row = this.rows[Number(svg.dataset.row)], box = svg.getBoundingClientRect();
-    return this._barAt(row, clamp(cx - box.left, row.x0, row.x1 - 0.01));
-  }
   _inHeader(e) {
     const svg = e.target.closest?.('svg.dx-row');
     if (!svg) return null;
     const row = this.rows[Number(svg.dataset.row)], box = svg.getBoundingClientRect(), x = e.clientX - box.left, y = e.clientY - box.top;
     return y < this.head && x >= row.x0 && x < row.x1 ? this._barAt(row, x) : null;
   }
+  // the row nearest to a client y (a point between two rows belongs to the closer one), and x within it
+  _rowAt(cx, cy) {
+    let best = null, bestD = Infinity;
+    for (const row of this.rows) {
+      const r = row.svg.getBoundingClientRect(), d = cy < r.top ? r.top - cy : cy > r.bottom ? cy - r.bottom : 0;
+      if (d < bestD) { bestD = d; best = { row, x: cx - r.left }; }
+      if (d === 0) break;
+    }
+    return best;
+  }
+  // bar under a client point: edge null = the bar containing it; edge 'a' / 'b' = the bar starting / ending at the
+  // nearest bar line (what a loop-edge handle snaps to)
+  _barAtPoint(cx, cy, edge = null) {
+    const hit = this._rowAt(cx, cy);
+    if (!hit) return null;
+    const { row, x } = hit, n = row.bars.length, N = this.barNums.length, f = (x - row.x0) / row.barW;
+    if (!edge) return this.barNums[row.gi + clamp(Math.floor(f), 0, n - 1)];
+    const k = clamp(Math.round(f), 0, n);
+    return edge === 'a' ? this.barNums[clamp(row.gi + k, 0, N - 1)] : this.barNums[clamp(row.gi + k - 1, 0, N - 1)];
+  }
+  // the element that scrolls the score: the container when it has its own scrollbar (phone layout), else the page
+  _scroller() {
+    const c = this.container;
+    return c.scrollHeight > c.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(c).overflowY) ? c : null;
+  }
+  // scroll speed (px per second) for a pointer at client y: non-zero within `zone` px of the visible score's edges
+  _edgeSpeed(cy, zone = 48) {
+    const c = this._scroller(), [insetTop, insetBottom] = this.scrollInsets?.() || [0, 0];
+    let top = insetTop, bottom = innerHeight - insetBottom;
+    if (c) { const r = c.getBoundingClientRect(); top = Math.max(top, r.top); bottom = Math.min(bottom, r.bottom); }
+    const v = cy < top + zone ? -(top + zone - cy) : cy > bottom - zone ? cy - (bottom - zone) : 0;
+    return clamp(v / zone, -2, 2) * 800;
+  }
   _initLoopSelect() {
     const c = this.container;
-    let sel = null;   // {anchor, moved}
-    const update = (bar) => { if (bar == null || !sel) return; if (bar !== sel.anchor) sel.moved = true; this.setLoopBars([sel.anchor, bar], false); };
+    // sel: {mode: 'select' | 'a' | 'b', anchor, moved, touch, prev, x, y}. 'select' spans anchor..bar under the
+    // pointer; 'a' / 'b' move the start / end edge and keep the other one (anchor).
+    let sel = null, raf = 0;
+    const update = () => {
+      if (!sel) return;
+      const bar = this._barAtPoint(sel.x, sel.y, sel.mode === 'select' ? null : sel.mode);
+      if (bar == null) return;
+      let range = [sel.anchor, bar];
+      if (sel.mode === 'a') range = [Math.min(bar, sel.anchor), sel.anchor];
+      if (sel.mode === 'b') range = [sel.anchor, Math.max(bar, sel.anchor)];
+      sel.moved ||= sel.mode === 'select' ? bar !== sel.anchor : String(range) !== String(sel.prev);
+      if (String(range) !== String(this.loopBars)) this.setLoopBars(range, false);
+    };
+    let last = 0;
+    const tick = (now) => {   // auto-scroll while the pointer is near the top or bottom edge, so a drag can reach any bar
+      raf = 0;
+      if (!sel) return;
+      // only toward the edge the pointer moved to: a drag that starts near the top edge and goes down does not scroll up
+      let v = sel.armed ? Math.round(this._edgeSpeed(sel.y) * Math.min(0.05, (now - (last || now)) / 1000)) : 0;
+      if ((v < 0 && sel.y >= sel.y0) || (v > 0 && sel.y <= sel.y0)) v = 0;
+      last = now;
+      if (v) {
+        const s = this._scroller();
+        if (s) s.scrollTop += v; else window.scrollBy(0, v);
+        update();
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    const begin = (s) => { sel = s; s.x0 = s.x; s.y0 = s.y; last = 0; this.dragging = true; c.classList.add('dx-dragging'); if (!raf) raf = requestAnimationFrame(tick); };
+    // auto-scroll arms once the pointer has moved: a press that starts near an edge does not scroll by itself
+    const move = (x, y) => { if (!sel) return; sel.armed ||= Math.hypot(x - sel.x0, y - sel.y0) > 8; sel.x = x; sel.y = y; update(); };
     const finish = (commit) => {
       if (!sel) return;
-      if (commit && (sel.moved || sel.touch)) { this._selAnchor = sel.anchor; this._selEnd = performance.now(); this.setLoopBars(this.loopBars, true); }
-      else if (!sel.moved && !sel.touch) this.setLoopBars(sel.prev, false);   // plain click: keep the old range, click seeks
+      cancelAnimationFrame(raf); raf = 0;
+      this.dragging = false; c.classList.remove('dx-dragging');
+      if (commit && (sel.moved || sel.touch || sel.mode !== 'select')) {
+        if (sel.mode === 'select') this._selAnchor = sel.anchor;
+        this._selEnd = performance.now();
+        if (sel.moved || sel.mode === 'select') this.setLoopBars(this.loopBars, true);
+      } else if (!sel.moved && !sel.touch) this.setLoopBars(sel.prev, false);   // plain click: keep the old range, click seeks
       sel = null;
     };
-    // mouse / pen: press on a bar number and drag
+    const handleAt = (target) => target.closest?.('.dx-handle')?.dataset.edge || null;
+    const handleSel = (edge, x, y, touch) => ({ mode: edge, anchor: edge === 'a' ? this.loopBars[1] : this.loopBars[0], moved: false, touch, prev: this.loopBars, x, y });
+    // mouse / pen: press on a bar number or a loop-edge handle and drag
     c.addEventListener('pointerdown', e => {
       if (e.pointerType === 'touch' || e.button !== 0 || e.shiftKey) return;
-      const bar = this._inHeader(e);
-      if (bar == null) return;
-      sel = { anchor: bar, moved: false, prev: this.loopBars };
-      const move = ev => { if (sel && ev.buttons & 1) update(this._headerBarAt(ev.clientX, ev.clientY)); };
-      const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); finish(true); };
-      window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
+      const edge = this.loopBars && handleAt(e.target);
+      const bar = edge ? null : this._inHeader(e);
+      if (!edge && bar == null) return;
+      e.preventDefault();   // no text selection or native drag
+      begin(edge ? handleSel(edge, e.clientX, e.clientY, false) : { mode: 'select', anchor: bar, moved: false, prev: this.loopBars, x: e.clientX, y: e.clientY });
+      const mv = ev => { if (ev.buttons & 1) move(ev.clientX, ev.clientY); };
+      const up = () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); finish(true); };
+      window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
     });
-    // touch: long-press on a bar number, then drag (a short tap still seeks, a swipe still scrolls)
+    // touch: a handle drags at once; on a bar number a long-press starts a selection (a short tap still seeks, a
+    // swipe still scrolls)
     let timer = 0, start = null;
     c.addEventListener('touchstart', e => {
       if (e.touches.length !== 1) return;
-      const tch = e.touches[0], bar = this._inHeader({ target: e.target, clientX: tch.clientX, clientY: tch.clientY });
+      const tch = e.touches[0], edge = this.loopBars && handleAt(e.target);
+      if (edge) { begin(handleSel(edge, tch.clientX, tch.clientY, true)); return; }
+      const bar = this._inHeader({ target: e.target, clientX: tch.clientX, clientY: tch.clientY });
       if (bar == null) return;
       start = { x: tch.clientX, y: tch.clientY };
       clearTimeout(timer);
       timer = setTimeout(() => {
-        sel = { anchor: bar, moved: false, touch: true, prev: this.loopBars };
+        begin({ mode: 'select', anchor: bar, moved: false, touch: true, prev: this.loopBars, x: start.x, y: start.y });
         this.setLoopBars([bar, bar], false);
         navigator.vibrate?.(15);
       }, 450);
     }, { passive: true });
     c.addEventListener('touchmove', e => {
       const tch = e.touches[0];
-      if (sel?.touch) { e.preventDefault(); update(this._headerBarAt(tch.clientX, tch.clientY)); return; }
+      if (sel?.touch) { e.preventDefault(); move(tch.clientX, tch.clientY); return; }
       if (start && Math.hypot(tch.clientX - start.x, tch.clientY - start.y) > 10) { clearTimeout(timer); start = null; }
     }, { passive: false });
     const end = () => { clearTimeout(timer); start = null; if (sel?.touch) finish(true); };
@@ -641,6 +715,12 @@ export class Score {
     this._drawLoop();
     if (notify) this.onLoopSelect?.(this.loopRange());
   }
+  // bar containing time t (the first bar before the grid, the last one after it)
+  barAtTime(t) {
+    const C = this.cells;
+    if (!C.length) return null;
+    return C[clamp(lowerBound(C, t + 1e-9, c => c.t) - 1, 0, C.length - 1)].bar;
+  }
   // the selected range in seconds: {a, b, bars: [first, last]}, or null
   loopRange() {
     if (!this.loopBars || !this.cells.length) return null;
@@ -652,8 +732,9 @@ export class Score {
   }
   _drawLoop() {
     if (!this.rows) return;
+    const hw = this.handleW, gh = this.head - 4;
     for (const row of this.rows) {
-      row.loopG.replaceChildren();
+      row.loopG.replaceChildren(); row.handleG.replaceChildren();
       if (!this.loopBars) continue;
       const [lo, hi] = this.loopBars;
       const bs = row.bars.filter(b => b.bar >= lo && b.bar <= hi);
@@ -661,6 +742,15 @@ export class Score {
       const x = bs[0].x0, w = bs[bs.length - 1].x1 - x;
       el(row.loopG, 'rect', { x, y: 0, width: w, height: this.head - 2, class: 'dx-loophead' });
       el(row.loopG, 'rect', { x, y: this.head, width: w, height: this.gridH, class: 'dx-loopbody' });
+      // handles on the range's first and last bar line: a grip in the bar-number strip over a wider hit area
+      for (const [edge, ex] of [['a', bs[0].bar === lo ? x : null], ['b', bs[bs.length - 1].bar === hi ? x + w : null]]) {
+        if (ex === null) continue;
+        const g = el(row.handleG, 'g', { class: `dx-handle dx-handle-${edge}`, 'data-edge': edge });
+        el(g, 'title', {}, edge === 'a' ? 'Drag to move the loop start' : 'Drag to move the loop end');
+        el(g, 'rect', { x: clamp(ex - hw / 2, 0, this.W - hw), y: 0, width: hw, height: this.head, class: 'dx-handle-hit' });
+        el(g, 'line', { x1: ex, x2: ex, y1: this.head, y2: this.head + this.gridH, class: 'dx-handle-line' });
+        el(g, 'rect', { x: clamp(ex - 3, 0, this.W - 6), y: 1, width: 6, height: gh, rx: 3, class: 'dx-handle-grip' });
+      }
     }
   }
   clearLoop() { if (this.loopBars) this.setLoopBars(null, true); }
@@ -750,7 +840,7 @@ export class Score {
       if (i >= 0) {
         const row = this.rows[this.cellRow[i]];
         row.hl.setAttribute('x', this.cellX[i]); row.hl.setAttribute('width', this.cellW[i]);
-        if (this.cellRow[i] !== this._curRow && this.follow) this._scrollTo(row.svg);
+        if (this.cellRow[i] !== this._curRow && this.follow && !this.dragging) this._scrollTo(row.svg);   // a loop drag owns the scroll
         this._curRow = this.cellRow[i];
       }
       this._cur = i;
@@ -789,6 +879,7 @@ const ICON_PAUSE = '<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="4.5" y=
 // filled part of a range track (CSS reads --p)
 const paint = r => r.style.setProperty('--p', `${100 * (r.value - r.min) / ((r.max - r.min) || 1)}%`);
 const fmt = s => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`;
+const LOOP_PRESETS = [1, 2, 4, 8], LOOP_HINT_KEY = 'drumextract.loopHintSeen';
 const SPEED_MIN = 0.25, SPEED_MAX = 4, SPEED_SNAPS = [0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4], SPEED_SNAP_U = 0.012;
 function h(tag, attrs = {}, ...kids) {
   const e = document.createElement(tag);
@@ -861,11 +952,25 @@ export async function createPlayer(root, opts) {
   });
   const follow = h('button', { type: 'button', class: 'dx-follow', 'aria-pressed': 'true', title: 'Scroll the score with the music' }, 'Auto-scroll');
   const loopBtn = h('button', { type: 'button', class: 'dx-loop', 'aria-pressed': 'false',
-    title: 'Loop the song, or the bars you select: drag across the bar numbers (shift-click extends; long-press and drag on touch). L toggles, Esc clears the bars.' }, 'Loop');
+    title: 'Loop the song, or a few bars: pick 1, 2, 4 or 8 bars, drag across the bar numbers, then drag the edges to change the range. L toggles, [ and ] move the range, Esc clears it.' }, 'Loop');
+  // loop length presets: on a wide screen inline next to Loop, on a phone in a popover opened by Loop
+  const presetBtns = LOOP_PRESETS.map(n => h('button', { type: 'button', class: 'dx-preset', 'data-bars': n, 'aria-pressed': 'false',
+    title: `Loop ${n} bar${n > 1 ? 's' : ''} from the playhead`, 'aria-label': `Loop ${n} bar${n > 1 ? 's' : ''}` }, String(n)));
+  const popAll = h('button', { type: 'button', class: 'dx-popitem dx-loopall' }, 'Whole song');
+  const popOff = h('button', { type: 'button', class: 'dx-popitem dx-loopoff' }, 'Off');
+  const presets = h('span', { class: 'dx-presets', role: 'group', 'aria-label': 'Loop length in bars' },
+    h('span', { class: 'dx-poptitle' }, 'Loop'), h('span', { class: 'dx-presetrow' }, ...presetBtns, h('span', { class: 'dx-presetunit' }, 'bars')), popAll, popOff);
+  const llText = h('span', { class: 'dx-lltext' });
+  const llPrev = h('button', { type: 'button', class: 'dx-llprev', title: 'Previous phrase ([ or ←)', 'aria-label': 'Move the loop back' }, '‹');
+  const llNext = h('button', { type: 'button', class: 'dx-llnext', title: 'Next phrase (] or →)', 'aria-label': 'Move the loop forward' }, '›');
+  const llClear = h('button', { type: 'button', class: 'dx-llclear', title: 'Stop looping these bars', 'aria-label': 'Stop looping' }, '×');
+  const loopLabel = h('span', { class: 'dx-looplabel', 'aria-live': 'polite', hidden: '' }, llPrev, llText, llNext, llClear);
+  const loopHint = h('span', { class: 'dx-loophint', role: 'status', hidden: '' });
+  const loopBox = h('span', { class: 'dx-loopbox' }, loopBtn, presets, loopLabel, loopHint);
   const mixer = h('div', { class: 'dx-mixer' });
   const scoreBox = h('div', { class: 'dx-scorebox' });
   const transport = h('div', { class: 'dx-transport' }, playBtn, posLabel, seekBar,
-    h('span', { class: 'dx-opts' }, h('label', { class: 'dx-speedbox' }, h('span', { class: 'dx-speedlbl' }, 'Speed'), speed, speedVal), loopBtn, follow, volBox, status));
+    h('span', { class: 'dx-opts' }, h('label', { class: 'dx-speedbox' }, h('span', { class: 'dx-speedlbl' }, 'Speed'), speed, speedVal), loopBox, follow, volBox, status));
   const abBox = h('div', { class: 'dx-abbox' });
   root.append(transport, h('div', { class: 'dx-listen' }, abBox, mixer), ...(opts.beforeScore ? [opts.beforeScore] : []), scoreBox);
 
@@ -897,27 +1002,77 @@ export async function createPlayer(root, opts) {
   };
 
   // loop: the whole song, or the bar range selected in the score (selecting one turns looping on)
-  let loopOn = false, loopRange = null;
+  let loopOn = false, loopRange = null, hintTimer = 0, hintShown = false;
+  const bl = b => score.barLabel(b) || 'pickup';
+  const showHint = text => {
+    loopHint.textContent = text; loopHint.hidden = false;
+    clearTimeout(hintTimer); hintTimer = setTimeout(() => { loopHint.hidden = true; }, 6000);
+  };
+  // first time looping turns on: one tip, the edge one once a range is shaded
+  const maybeHint = () => {
+    let seen = false;
+    try { seen = localStorage.getItem(LOOP_HINT_KEY) === '1'; } catch (e) { /* private mode */ }
+    if (seen) return;
+    if (loopRange) { showHint('Tip: drag the edges to change the loop'); try { localStorage.setItem(LOOP_HINT_KEY, '1'); } catch (e) { /* private mode */ } }
+    else if (!hintShown) showHint('Tip: pick 1, 2, 4 or 8 bars, or drag across the bar numbers');
+    hintShown = true;
+  };
   const applyLoop = () => {
     engine.setLoop(loopOn ? (loopRange || { a: 0, b: engine.duration }) : null);
     loopBtn.setAttribute('aria-pressed', String(loopOn));
     const r = loopRange?.bars;
-    const bl = b => score.barLabel(b) || 'pickup';
-    loopBtn.textContent = !loopOn ? 'Loop' : r ? `Loop ${bl(r[0])}${r[1] > r[0] ? `–${bl(r[1])}` : ''}` : 'Loop all';
+    loopBtn.textContent = loopOn && !r ? 'Loop all' : 'Loop';
+    const n = r && loopOn ? score.barNums.indexOf(r[1]) - score.barNums.indexOf(r[0]) + 1 : 0;
+    for (const b of presetBtns) b.setAttribute('aria-pressed', String(Number(b.dataset.bars) === n));
+    popAll.setAttribute('aria-pressed', String(loopOn && !r)); popOff.setAttribute('aria-pressed', String(!loopOn));
+    loopLabel.hidden = !(loopOn && r);
+    if (loopOn && r) {
+      const bars = r[1] > r[0] ? `${bl(r[0])}–${bl(r[1])}` : bl(r[0]), unit = r[1] > r[0] ? 'bars' : 'bar';
+      llText.replaceChildren(h('span', { class: 'dx-lllong' }, `Looping ${unit} ${bars}`), h('span', { class: 'dx-llshort' }, `${unit[0].toUpperCase()}${unit.slice(1)} ${bars}`));
+    }
     root.dataset.loop = loopOn ? 'on' : 'off';
   };
-  const setLoopOn = on => { loopOn = on; applyLoop(); };
-  loopBtn.addEventListener('click', () => setLoopOn(!loopOn));
+  const setLoopOn = on => { loopOn = on; applyLoop(); if (on) maybeHint(); };
+  const compactLoop = () => getComputedStyle(presets).position === 'absolute';   // phone: presets live in a popover
+  loopBtn.addEventListener('click', e => {
+    if (compactLoop()) { e.stopPropagation(); loopBox.classList.toggle('open'); }
+    else setLoopOn(!loopOn);
+  });
+  const closeLoopPop = e => { if (!loopBox.contains(e.target)) loopBox.classList.remove('open'); };
+  document.addEventListener('pointerdown', closeLoopPop);
+  // n bars from the bar under the playhead (from the current range's start while the playhead is inside it)
+  const loopPreset = n => {
+    const B = score.barNums || [];
+    if (!B.length) return;
+    const pos = engine.position, inRange = loopOn && loopRange && pos >= loopRange.a && pos < loopRange.b;
+    let i = Math.max(0, B.indexOf(inRange ? loopRange.bars[0] : score.barAtTime(pos)));
+    if (B[i] < score.bar1 && i + 1 < B.length) i++;   // not from the pickup
+    i = Math.min(i, B.length - n < 0 ? 0 : B.length - n);
+    score.setLoopBars([B[i], B[Math.min(B.length - 1, i + n - 1)]], true);
+    if (!engine.playing) engine.play();
+  };
+  // shift the range by its own length (next / previous phrase), stopping at the song's ends
+  const moveLoop = dir => {
+    const B = score.barNums || [], r = score.loopBars;
+    if (!r || !B.length) return;
+    const i0 = B.indexOf(r[0]), n = B.indexOf(r[1]) - i0 + 1, i = clamp(i0 + dir * n, 0, Math.max(0, B.length - n));
+    if (i !== i0) score.setLoopBars([B[i], B[i + n - 1]], true);
+  };
+  for (const b of presetBtns) b.addEventListener('click', () => { loopPreset(Number(b.dataset.bars)); loopBox.classList.remove('open'); });
+  popAll.addEventListener('click', () => { loopRange = null; score.setLoopBars(null, false); setLoopOn(true); loopBox.classList.remove('open'); });
+  popOff.addEventListener('click', () => { setLoopOn(false); loopBox.classList.remove('open'); });
+  llPrev.addEventListener('click', () => moveLoop(-1));
+  llNext.addEventListener('click', () => moveLoop(1));
+  llClear.addEventListener('click', () => { loopRange = null; score.setLoopBars(null, false); setLoopOn(false); });
   score.onLoopSelect = r => {
     loopRange = r;
     if (r) {
-      loopOn = true;
       const pos = engine.position;
       if (pos < r.a || pos >= r.b) engine.seek(r.a);
-    }
-    applyLoop();
+      setLoopOn(true);
+    } else applyLoop();
   };
-  root.dataset.loop = 'off';
+  applyLoop();
 
   // load: eager stems first, lazy ones (original mix) only when compared
   const synthDef = tracks.find(t => t.id === 'synth');
@@ -1040,6 +1195,9 @@ export async function createPlayer(root, opts) {
     else if (e.code === 'KeyT' && !e.ctrlKey && !e.metaKey && !e.altKey && !typing) { e.preventDefault(); flipAB(); }
     else if (e.code === 'KeyL' && !e.ctrlKey && !e.metaKey && !e.altKey && !typing) { e.preventDefault(); setLoopOn(!loopOn); }
     else if (e.code === 'Escape' && score.loopBars) { score.clearLoop(); }
+    else if ((e.key === '[' || e.key === ']') && !e.ctrlKey && !e.metaKey && !/SELECT|TEXTAREA/.test(document.activeElement?.tagName) && !(document.activeElement?.tagName === 'INPUT' && !/range|checkbox/.test(document.activeElement.type)) && score.loopBars) { e.preventDefault(); moveLoop(e.key === ']' ? 1 : -1); }
+    else if ((e.code === 'ArrowLeft' || e.code === 'ArrowRight') && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && score.loopBars && loopOn
+             && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName)) { e.preventDefault(); moveLoop(e.code === 'ArrowRight' ? 1 : -1); }
   };
   document.addEventListener('keydown', onKey);
 
@@ -1047,8 +1205,8 @@ export async function createPlayer(root, opts) {
     engine, synth, score, waveform, loadMs, get masterDb() { return engine.volumeDb; }, setXfade, flipAB, setCompare, setSpeed, get speed() { return wantRate; }, get xfade() { return xfPos; }, xfGain: xf, get drumsDb() { return drumsDb; },
     get hits() { return hits; },
     setGrid(cells) { score.setGrid(cells); score.setHits(hits); if (loopRange) { loopRange = score.loopRange(); applyLoop(); } },   // settings change: audio untouched
-    setLoop(on) { setLoopOn(on); }, setLoopBars(bars) { score.setLoopBars(bars, true); }, get loop() { return engine.loop; },
+    setLoop(on) { setLoopOn(on); }, setLoopBars(bars) { score.setLoopBars(bars, true); }, loopPreset, moveLoop, get loop() { return engine.loop; },
     setHits(hs) { hits = hs.slice(); score.setHits(hits); synth.setHits(hits); },
-    destroy() { cancelAnimationFrame(raf); cancelAnimationFrame(rateRaf); document.removeEventListener('keydown', onKey); document.removeEventListener('pointerdown', closeVol); score.destroy(); synth.destroy(); engine.pause(); engine.ctx.close(); root.replaceChildren(); },
+    destroy() { cancelAnimationFrame(raf); cancelAnimationFrame(rateRaf); document.removeEventListener('keydown', onKey); document.removeEventListener('pointerdown', closeVol); document.removeEventListener('pointerdown', closeLoopPop); clearTimeout(hintTimer); score.destroy(); synth.destroy(); engine.pause(); engine.ctx.close(); root.replaceChildren(); },
   };
 }

@@ -107,6 +107,24 @@ pre { white-space: pre-wrap; background: #fff4f4; padding: 8px; }
 .dx-follow { font-weight: 500; color: var(--ink-2); }
 .dx-follow[aria-pressed=true] { background: var(--tint); border-color: var(--line-2); color: var(--ink); font-weight: 600; }
 .dx-loop[aria-pressed=true] { background: var(--loop); border-color: var(--loop); color: #fff; }
+/* loop: Loop button, length presets (inline here, a popover on phones), the range label and a first-use tip */
+.dx-loopbox { position: relative; display: inline-flex; align-items: center; gap: 8px; }
+.dx-presets { display: inline-flex; align-items: center; }
+.dx-presetrow { display: inline-flex; align-items: center; gap: 2px; padding: 2px; background: var(--tint); border-radius: 8px; }
+.dx-preset { height: 28px; min-width: 28px; padding: 0 6px; border: 0; border-radius: 6px; background: transparent; box-shadow: none; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.dx-preset:hover { background: rgba(255, 255, 255, .8); border-color: transparent; }
+.dx-preset[aria-pressed=true] { background: var(--loop); color: #fff; }
+.dx-presetunit { font-size: var(--fs-xs); color: var(--muted); padding: 0 6px 0 3px; }
+.dx-poptitle, .dx-popitem { display: none; }
+.dx-looplabel { display: inline-flex; align-items: center; gap: 1px; height: 30px; padding: 0 2px; border-radius: 999px; white-space: nowrap;
+  background: #fff4e5; border: 1px solid #f3cf98; color: #92400e; font-size: var(--fs-sm); font-weight: 600; font-variant-numeric: tabular-nums; }
+.dx-lltext { padding: 0 4px; }
+.dx-looplabel button { width: 26px; height: 26px; padding: 0; border: 0; border-radius: 50%; background: none; box-shadow: none; color: inherit; font-size: 17px; line-height: 1; }
+.dx-looplabel button:hover { background: rgba(217, 119, 6, .16); }
+.dx-loophint { position: absolute; top: calc(100% + 10px); left: 0; z-index: 30; padding: 7px 11px; border-radius: 8px; white-space: nowrap; pointer-events: none;
+  background: var(--ink); color: #fff; font-size: var(--fs-xs); font-weight: 600; box-shadow: 0 6px 18px rgba(16, 24, 40, .25); animation: dx-fadein .2s; }
+.dx-loophint::before { content: ""; position: absolute; bottom: 100%; left: 22px; border: 6px solid transparent; border-bottom-color: var(--ink); }
+@keyframes dx-fadein { from { opacity: 0; transform: translateY(-3px); } }
 
 /* ---- player: listen panel (A/B + mixer) ---- */
 .dx-listen { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 0; margin: 0 0 16px;
@@ -161,6 +179,15 @@ pre { white-space: pre-wrap; background: #fff4f4; padding: 8px; }
 .dx-loophead { fill: var(--loop); fill-opacity: .3; }
 .dx-loopbody { fill: var(--loop); fill-opacity: .08; }
 [data-loop=off] .dx-loophead { fill-opacity: .12; } [data-loop=off] .dx-loopbody { fill-opacity: .03; }
+/* loop-edge handles: a grip in the bar-number strip over a wider hit area, snapping to bar lines while dragged */
+.dx-handle { cursor: ew-resize; }
+.dx-handle-hit { fill: transparent; pointer-events: all; touch-action: none; }
+.dx-handle-grip { fill: var(--loop); stroke: #fff; stroke-width: 1.5; pointer-events: none; }
+.dx-handle-line { stroke: var(--loop); stroke-width: 2; stroke-opacity: .55; pointer-events: none; }
+.dx-handle:hover .dx-handle-grip { fill: #b45309; stroke-width: 0; }
+.dx-handle:hover .dx-handle-line { stroke-opacity: 1; stroke-width: 3; }
+.dx-dragging, .dx-dragging * { cursor: ew-resize !important; }
+[data-loop=off] .dx-handle { opacity: .45; }
 .dx-play, .dx-seg, .dx-score, .dx-transport, .dx-mixer { touch-action: manipulation; }
 @media (pointer: coarse) { .dx-abhint { display: none; } }
 
@@ -182,10 +209,12 @@ pre { white-space: pre-wrap; background: #fff4f4; padding: 8px; }
 .dx-volbtn svg { width: 18px; height: 18px; }
 .dx-volpop { display: inline-flex; align-items: center; }
 .dx-master { width: 84px; margin: 0; }
-/* tablets and small windows: seek bar on the first line, the options on a second */
-@media (max-width: 1100px) {
+/* tablets and small windows: seek bar on the first line, the options on a second (a third if they still do not fit) */
+@media (max-width: 1360px) {
   .dx-transport { flex-wrap: wrap; row-gap: 8px; }
   .dx-seek { flex: 1 1 200px; }
-  .dx-opts { display: flex; flex-basis: 100%; align-items: center; gap: 12px; }
+  .dx-opts { display: flex; flex-basis: 100%; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
   .dx-speedbox { flex: 1; } .dx-speed { flex: 1; width: auto; min-width: 80px; }
 }
+.dx-llshort { display: none; }
+@media (max-width: 1100px) { .dx-lllong, .dx-presetunit { display: none; } .dx-llshort { display: inline; } }

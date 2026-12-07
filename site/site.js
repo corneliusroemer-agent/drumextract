@@ -68,9 +68,9 @@ function scoreHint() {
   }
   const tips = document.createElement('span'); tips.className = 'tips';
   tips.innerHTML = isTouch
-    ? 'Tap a cell to add or remove a hit · tap the bar numbers to seek · long-press and drag them to loop'
-    : 'Click a cell to add or remove a hit · click the bar numbers or the waveform to seek · drag across them to loop'
-      + '<span class="keys"><kbd>Space</kbd> play <kbd>T</kbd> swap <kbd>L</kbd> loop</span>';
+    ? 'Tap a cell to add or remove a hit · tap the bar numbers to seek · long-press and drag them to loop, drag the edges to change it'
+    : 'Click a cell to add or remove a hit · click the bar numbers or the waveform to seek · drag across them to loop, drag the edges to change it'
+      + '<span class="keys"><kbd>Space</kbd> play <kbd>T</kbd> swap <kbd>L</kbd> loop <kbd>[</kbd><kbd>]</kbd> move loop</span>';
   p.append(legend, tips);
   return p;
 }
