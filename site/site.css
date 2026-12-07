@@ -26,7 +26,7 @@ button.primary:disabled { background: #94a3b8; cursor: default; }
 .stages progress { width: 100%; height: 8px; }
 .stages .ms { text-align: right; font-variant-numeric: tabular-nums; }
 .settings label { white-space: nowrap; }
-button.mini { padding: 0 6px; margin: 0 3px; }
+button.stepbtn { width: auto; height: auto; min-width: 22px; padding: 0 6px; margin: 0 4px; line-height: 18px; font-size: 13px; }
 .exports button { margin-left: 4px; }
 .mstat { margin: -4px 0 8px; font-size: 13px; }
 button.linkbtn { background: none; border: 0; padding: 0; color: #2563eb; text-decoration: underline; cursor: pointer; font-size: 13px; }

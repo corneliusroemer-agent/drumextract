@@ -79,9 +79,14 @@ async function openDemo(slug) {
   });
 }
 
+// user-facing beat tracker name; the technical one is in the Running-locally box
+const beatLabel = src => {
+  const base = String(src || '').split(/[:+]/)[0];
+  return (base.startsWith('js fallback') ? 'beats estimated in browser' : `beats: ${base}`) + (/\+ov/.test(src || '') ? ' (adjusted)' : '');
+};
 function showGrid(g) {
   const s = g.summary;
-  $('grid-summary').textContent = `≈${s.median_bpm} BPM · ${s.meter}/4 · bar 1 at ${s.first_downbeat.toFixed(2)} s · ${s.source}`;
+  $('grid-summary').textContent = `≈${s.median_bpm} BPM · ${s.meter}/4 · bar 1 at ${s.first_downbeat.toFixed(2)} s · ${beatLabel(s.source)}`;
 }
 // grid settings: precomputed grids for the defaults, gridFrom (same code as the Python app) otherwise
 const isDefault = s => s.tempo_factor === 1 && !s.meter && !s.phase && !s.nudge;
@@ -203,6 +208,7 @@ function renderInfo() {
   ];
   if (lastStats) {
     const t = lastStats.timings;
+    if (lastStats.beatTracker) lines.push(`Beat tracker: ${lastStats.beatTracker}; drum transcription: ADTOF Frame_RNN; separation: Demucs htdemucs (two stems)`);
     lines.push(`Last run (${fmtDur(lastStats.duration)} of audio): model ${fmtSec(t.model)} · separate ${fmtSec(t.separate)} · transcribe ${fmtSec(t.transcribe)} · beats ${fmtSec(t.beats)} · total ${fmtSec(lastStats.wallMs)}`);
   }
   lines.push('Everything runs in this tab; your audio is never uploaded.');
@@ -378,11 +384,11 @@ async function process() {
     const toBuf = ([L, R]) => { const b = new AudioBuffer({ numberOfChannels: 2, length: L.length, sampleRate: 44100 }); b.copyToChannel(L, 0); b.copyToChannel(R, 1); return b; };
     const stats = { backend: r.backend, numThreads: r.numThreads, isolated: r.isolated, timings: r.timings, wallMs: Math.round(total), duration: buf.duration, hits: r.hits.length, cacheSource: r.cacheSource };
     window.lastRun = { ...stats, hitsList: r.hits, analysis: r.analysis };
-    lastStats = stats; renderInfo();
+    lastStats = { ...stats, beatTracker: r.analysis.beat_tracker }; renderInfo();
     console.log('drumextract run', stats);
     local = {
       key: `edits:file:${hash}`, title: file.name.replace(/\.[^.]+$/, ''),
-      info: `${fmtDur(buf.duration)} · processed in this browser on ${backendLabel(r.backend, r.numThreads)} in ${fmtSec(total)} · ${r.hits.length} hits · beats: ${r.analysis.beat_tracker}`,
+      info: `${fmtDur(buf.duration)} · processed in this browser on ${backendLabel(r.backend, r.numThreads)} in ${fmtSec(total)} · ${r.hits.length} hits · ${beatLabel(r.analysis.beat_tracker)}`,
       stems: { drums: toBuf(r.drums), no_drums: toBuf(r.no_drums), mix: buf }, auto: r.hits, grids: r.grids, analysis: r.analysis,
     };
     $('go').disabled = false;
