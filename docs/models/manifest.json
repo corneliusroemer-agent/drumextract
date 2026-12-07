@@ -1,0 +1,13 @@
+{
+ "version": 1,
+ "files": {
+  "htdemucs_2s_w16.onnx": {
+   "size": 90412406,
+   "sha256": "682efbe16e8ae4438167645ebab560f095ddf90e353f304513534b89052565aa"
+  },
+  "adtof_frame_rnn.onnx": {
+   "size": 1822247,
+   "sha256": "3e75ec5f69c7e1eded2a18fcc0114d6a63da30291a026af39fe23f6ffae87cd9"
+  }
+ }
+}

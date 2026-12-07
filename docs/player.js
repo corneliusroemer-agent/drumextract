@@ -7,7 +7,7 @@
 //   Score        editable lane grid (rows = BD/SD/HH/TT/CY, columns = grid cells) with highlight + waveform
 //   createPlayer glue: controls, mixer, rAF loop, save-on-edit
 //
-// Data in:  { stems: {drums, no_drums, mix} urls, hits: [{t, lane, vel}], cells: [{t, bar, beat, sub}] }
+// Data in:  { stems: {drums, no_drums, mix} urls or AudioBuffers, hits: [{t, lane, vel}], cells: [{t, bar, beat, sub}] }
 // The clock: position(ctxTime) = anchor.pos + (ctxTime - anchor.ctx) * rate. Every consumer (sources,
 // synth, highlight) derives from that one mapping, so nothing can drift; seek/rate just move the anchor.
 
@@ -87,15 +87,15 @@ export class AudioEngine {
     this._applyGain(t, true);
     return t;
   }
-  // stems: [{id, url, db, muted}]; resolves when all are decoded. Safe to call while playing:
+  // stems: [{id, url | buffer (AudioBuffer), db, muted}]; resolves when all are decoded. Safe to call while playing:
   // a track that arrives late starts in sync at the current position.
   load(stems, onProgress) {
     return Promise.all(stems.map(s => {
       const t = this.addBus(s.id, s.db ?? 0, s.muted ?? false);
       if (t.buffer || t.loading) return t.loading;
       t.loading = (async () => {
-        const ab = await fetchWithProgress(s.url, onProgress && ((got, total) => onProgress(s.id, got, total)));
-        t.buffer = await this.ctx.decodeAudioData(ab);
+        if (s.buffer) t.buffer = s.buffer;   // already decoded (in-browser processing)
+        else t.buffer = await this.ctx.decodeAudioData(await fetchWithProgress(s.url, onProgress && ((got, total) => onProgress(s.id, got, total))));
         this.duration = Math.max(this.duration, t.buffer.duration);
         if (this.playing) this._startTrack(t, this.ctx.currentTime + START_DELAY);
         this._emit('loaded', s.id);
@@ -553,6 +553,7 @@ function h(tag, attrs = {}, ...kids) {
 // root: element to build into. opts: {stems: {drums, no_drums, mix}, hits, cells, saveUrl, onSave, peaks, tracks}
 export async function createPlayer(root, opts) {
   const engine = new AudioEngine(opts.engine || {});
+  const stemSrc = id => (typeof opts.stems[id] === 'string' ? { id, url: opts.stems[id] } : { id, buffer: opts.stems[id] });
   const tracks = opts.tracks || TRACKS;
   let hits = opts.hits.slice();
   const status = h('span', { class: 'dx-status' });
@@ -602,7 +603,7 @@ export async function createPlayer(root, opts) {
     vol.addEventListener('input', () => { engine.setVolume(t.id, Number(vol.value)); val.textContent = `${vol.value} dB`; });
     mute.addEventListener('change', () => {
       engine.setMute(t.id, mute.checked);
-      if (!mute.checked && t.lazy && opts.stems[t.id]) engine.load([{ id: t.id, url: opts.stems[t.id] }]);  // fetch on first unmute
+      if (!mute.checked && t.lazy && opts.stems[t.id]) engine.load([stemSrc(t.id)]);  // fetch on first unmute
     });
     mixer.append(h('div', { class: 'dx-track' }, h('span', { class: 'dx-name' }, t.label), h('label', {}, mute, ' mute'), vol, val));
   }
@@ -651,7 +652,7 @@ export async function createPlayer(root, opts) {
   const eager = tracks.filter(t => t.id !== 'synth' && opts.stems[t.id] && !(t.lazy && t.muted));
   status.textContent = 'loading audio...';
   const t0 = performance.now();
-  await engine.load(eager.map(t => ({ id: t.id, url: opts.stems[t.id] })),
+  await engine.load(eager.map(t => stemSrc(t.id)),
                     (id, got, total) => { status.textContent = `loading ${id} ${(got / 1e6).toFixed(1)}${total ? '/' + (total / 1e6).toFixed(1) : ''} MB`; });
   const loadMs = performance.now() - t0;
   status.textContent = '';
