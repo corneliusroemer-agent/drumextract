@@ -55,6 +55,10 @@ The evaluation data (MDB Drums, ENST-Drums) is non-commercial and lives in `data
 | `investigation/2026-12-06-drumextract/` | research reports, starting at `00-synthesis.md` |
 | `v02-original/` | the Streamlit prototype this replaces |
 
+## Licence
+
+The code is MIT-licensed (see `LICENSE`). Model weights, demo music and `v02-original/` are excluded and carry their own terms, listed below and in `LICENSE`.
+
 ## Licences of models
 
 - Demucs: MIT.
