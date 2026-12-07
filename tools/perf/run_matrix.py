@@ -23,14 +23,14 @@ ARGS = ["--enable-unsafe-webgpu", "--enable-features=WebGPU", "--autoplay-policy
         "--enable-blink-features=ForceEagerMeasureMemory"]
 
 
-def run_one(p, url, backend, song, second, out, label):
+def run_one(p, url, backend, song, second, out, label, extra='', headed=False, repeat=1, change=''):
     prof = out / "profiles" / f"{backend}-{song.stem}"
     shutil.rmtree(prof, ignore_errors=True)
-    ctx = p.chromium.launch_persistent_context(str(prof), channel="chrome", headless=True, args=ARGS, viewport={"width": 1400, "height": 1000})
+    ctx = p.chromium.launch_persistent_context(str(prof), channel="chrome", headless=not headed, args=ARGS, viewport={"width": 1400, "height": 1000})
     pg = ctx.pages[0] if ctx.pages else ctx.new_page()
     cdp = ctx.new_cdp_session(pg); cdp.send("Performance.enable")
     probe = ChromeMem(prof.resolve())
-    qs = {"webgpu": "backend=webgpu", "wasm": "backend=wasm", "wasm1": "backend=wasm&nocoi"}[backend] + "&prefetch=0"
+    qs = {"webgpu": "backend=webgpu", "wasm": "backend=wasm", "wasm1": "backend=wasm&nocoi"}[backend] + "&prefetch=0" + (f"&{extra}" if extra else "")
     pg.goto(f"{url}?{qs}")
     if backend != "wasm1":
         pg.wait_for_function("window.crossOriginIsolated === true", timeout=20000)
@@ -79,18 +79,29 @@ def run_one(p, url, backend, song, second, out, label):
         run2 = process(second, "song2")
         for _ in range(8):
             sample("song2:after"); time.sleep(0.25)
+    after = [max(s["total"] for s in timeline if s["phase"] == "song1:after")]
+    for k in range(2, repeat + 1):   # leak check: the same song again in the same tab
+        process(song, f"rep{k}")
+        for _ in range(8):
+            sample(f"rep{k}:after"); time.sleep(0.25)
+        after.append(timeline[-1]["total"])
     ctx.close()
     hits = run1.pop("hits")
     if run2:
         run2.pop("hits")
-    res = {"label": label, "backend": backend, "song": song.name, "run1": run1, "run2": run2, "peak": probe.peak,
+    res = {"label": label, "backend": backend, "song": song.name, "run1": run1, "run2": run2, "peak": probe.peak, "after_each_job": after,
            "timeline": timeline, "uasm": uasm}
     (out / label).mkdir(parents=True, exist_ok=True)
     (out / label / f"{backend}-{song.stem}.json").write_text(json.dumps(res))
     (out / label / f"{backend}-{song.stem}.hits.json").write_text(json.dumps(hits))
     pk = probe.peak
     print(f"{label} {backend:6} {song.stem:6} total {run1['wallMs'] / 1000:6.1f} s  sep {run1['timings']['separate'] / 1000:6.1f} s  "
-          f"peak total {pk['total'] / 1e3:5.2f} GB renderer {pk.get('renderer', 0) / 1e3:5.2f} GB gpu {pk.get('gpu-process', 0) / 1e3:5.2f} GB  hits {run1['nHits']}", flush=True)
+          f"peak total {pk['total'] / 1e3:5.2f} GB renderer {pk.get('renderer', 0) / 1e3:5.2f} GB gpu {pk.get('gpu-process', 0) / 1e3:5.2f} GB  hits {run1['nHits']}"
+          + (f"  after each job GB {[round(x / 1e3, 2) for x in after]}" if repeat > 1 else ""), flush=True)
+    if change:
+        with open(out / "iterations.log", "a") as f:
+            f.write(f"{time.strftime('%H:%M')} | {change} | {backend} {song.stem} | peak {pk['total'] / 1e3:.2f} GB | renderer {pk.get('renderer', 0) / 1e3:.2f} | "
+                    f"gpu {pk.get('gpu-process', 0) / 1e3:.2f} | after job {after[0] / 1e3:.2f} | total {run1['wallMs'] / 1e3:.1f} s | sep {run1['timings']['separate'] / 1e3:.1f} s | hits {run1['nHits']}\n")
 
 
 def main():
@@ -102,6 +113,10 @@ def main():
     ap.add_argument("--second")
     ap.add_argument("--skip", default="", help="comma list of backend:songstem to skip, e.g. wasm1:8min")
     ap.add_argument("--out", default="tmp/perf")
+    ap.add_argument("--repeat", type=int, default=1, help="process the song N times in one tab (leak check)")
+    ap.add_argument("--change", default="", help="describe the change; appends a line per run to OUT/iterations.log")
+    ap.add_argument("--headed", action="store_true", help="visible browser window (as a visitor sees it)")
+    ap.add_argument("--extra", default="", help="extra query string, e.g. gpucache=disabled")
     a = ap.parse_args()
     out = Path(a.out)
     skip = set(filter(None, a.skip.split(",")))
@@ -111,7 +126,7 @@ def main():
                 if f"{b}:{song.stem}" in skip:
                     continue
                 try:
-                    run_one(p, a.url, b, song, Path(a.second) if a.second else None, out, a.label)
+                    run_one(p, a.url, b, song, Path(a.second) if a.second else None, out, a.label, a.extra, a.headed, a.repeat, a.change)
                 except Exception as e:  # noqa: BLE001
                     print(f"{a.label} {b} {song.stem} FAILED: {str(e)[:300]}", flush=True)
 

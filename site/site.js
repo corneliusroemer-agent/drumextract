@@ -365,9 +365,14 @@ async function process() {
       w.onerror = (e) => reject(new Error(e.message || 'worker failed to start'));
       w.postMessage({ cmd: 'run', left, right, backend: want, manifestUrl: new URL('models/manifest.json', location.href).href,
         modelBase: cfg?.modelBase, fileBases: cfg?.fileBases || {}, ortUrl: new URL('vendor/ort/ort.webgpu.min.mjs', location.href).href,
-        numThreads: Number(q.get('threads')) || undefined }, [left.buffer, right.buffer]);
+        numThreads: Number(q.get('threads')) || undefined,
+        tune: { gpuCache: q.get('gpucache') || undefined, memArena: q.has('memarena') ? q.get('memarena') !== '0' : undefined,
+                memPattern: q.has('mempattern') ? q.get('mempattern') !== '0' : undefined } }, [left.buffer, right.buffer]);
     });
     clearInterval(tick);
+    // end the worker: frees its WASM heap, the ORT sessions and the GPU device with all its buffers
+    // (several GB on WebGPU) instead of holding them while the player is open. Costs ~1 s on the next song.
+    if (q.get('keepworker') === null) { worker?.terminate(); worker = null; }
     const total = performance.now() - t0;
     $('pr-elapsed').textContent = `done in ${fmtSec(total)}`;
     const toBuf = ([L, R]) => { const b = new AudioBuffer({ numberOfChannels: 2, length: L.length, sampleRate: 44100 }); b.copyToChannel(L, 0); b.copyToChannel(R, 1); return b; };
