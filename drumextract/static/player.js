@@ -440,7 +440,7 @@ export class Score {
   // screen cells and lanes are sized as tap targets. The score re-renders when the container width changes.
   constructor(container, { barsPerRow = 'auto', maxBarsPerRow = 4, minCellW, laneH, waveH = 40, labelW, lanes = LANES, onEdit, onSeek } = {}) {
     const coarse = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
-    minCellW ??= coarse ? 21 : 8; laneH ??= coarse ? 26 : 18; labelW ??= coarse ? 28 : 34;
+    minCellW ??= coarse ? 21 : 8; laneH ??= coarse ? 26 : 19; labelW ??= coarse ? 36 : 66;
     Object.assign(this, { container, barsPerRow, maxBarsPerRow, minCellW, laneH, waveH, labelW, lanes, onEdit, onSeek });
     this.cells = []; this.hits = []; this.waveform = null;
     this.follow = true;
@@ -542,7 +542,12 @@ export class Score {
       dBar += `M${xEnd.toFixed(1)} ${head - 4}V${head + gridH}`;
       for (let l = 0; l <= this.lanes.length; l++) d += `M${this.labelW} ${head + l * this.laneH}H${xEnd.toFixed(1)}`;
       el(svg, 'path', { d, class: 'dx-grid' }); el(svg, 'path', { d: dBeat, class: 'dx-beat' }); el(svg, 'path', { d: dBar, class: 'dx-bar' });
-      this.lanes.forEach((lane, l) => el(svg, 'text', { x: 4, y: head + l * this.laneH + this.laneH * 0.72, class: 'dx-lane' }, lane));
+      const longNames = this.labelW >= 60;
+      this.lanes.forEach((lane, l) => {
+        const yc = head + l * this.laneH + this.laneH / 2;
+        el(svg, 'circle', { cx: 6, cy: yc, r: 3.5, class: `dx-dot dx-dot-${lane}` });
+        el(svg, 'text', { x: 14, y: yc + 4, class: 'dx-lane' }, longNames ? LANE_NAMES[lane] : lane);
+      });
       rowBars.forEach((cellsOfBar, j) => el(svg, 'text', { x: this.labelW + j * barW + 3, y: 11, class: 'dx-barno' }, String(this.cells[cellsOfBar[0]].bar + 1)));
       // waveform under the grid, on the same time->x mapping as the cells
       const wave = el(svg, 'path', { class: 'dx-wave' });
@@ -670,7 +675,7 @@ export class Score {
         const h = m[lane], w = this.cellW[ci];
         el(row.hitsG, 'rect', { x: (this.cellX[ci] + w * 0.15).toFixed(1), y: this.head + l * this.laneH + 3, width: (w * 0.7).toFixed(1),
                                 height: this.laneH - 6, rx: 2, class: `dx-hit dx-${lane}${h.src === 'user' ? ' dx-user' : ''}`,
-                                'fill-opacity': (0.35 + 0.65 * clamp((h.vel ?? 100) / 127, 0, 1)).toFixed(2), 'data-cell': ci, 'data-lane': lane });
+                                'fill-opacity': (0.55 + 0.45 * clamp((h.vel ?? 100) / 127, 0, 1)).toFixed(2), 'data-cell': ci, 'data-lane': lane });
       }
     }
   }
@@ -758,6 +763,10 @@ const TRACKS = [
   { id: 'mix', label: 'Original', db: 0, muted: true, lazy: true },
   { id: 'synth', label: 'Transcription', db: -6, muted: false },
 ];
+const ICON_PLAY = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6 3.8v12.4a.8.8 0 0 0 1.2.7l10-6.2a.8.8 0 0 0 0-1.4l-10-6.2A.8.8 0 0 0 6 3.8z"/></svg>';
+const ICON_PAUSE = '<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="4.5" y="3.5" width="4" height="13" rx="1"/><rect x="11.5" y="3.5" width="4" height="13" rx="1"/></svg>';
+// filled part of a range track (CSS reads --p)
+const paint = r => r.style.setProperty('--p', `${100 * (r.value - r.min) / ((r.max - r.min) || 1)}%`);
 const fmt = s => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`;
 const SPEED_MIN = 0.25, SPEED_MAX = 1.25, SPEED_SNAPS = [0.25, 1 / 3, 0.5, 2 / 3, 0.75, 1], SPEED_SNAP_U = 0.015;
 function h(tag, attrs = {}, ...kids) {
@@ -775,7 +784,8 @@ export async function createPlayer(root, opts) {
   let hits = opts.hits.slice();
   const status = h('span', { class: 'dx-status' });
   const posLabel = h('span', { class: 'dx-pos' }, '0:00.0');
-  const playBtn = h('button', { class: 'dx-play', onclick: () => engine.toggle() }, 'Play');
+  const playBtn = h('button', { type: 'button', class: 'dx-play', 'aria-label': 'Play', title: 'Play (Space)', onclick: () => engine.toggle() });
+  playBtn.innerHTML = ICON_PLAY;
   const seekBar = h('input', { type: 'range', class: 'dx-seek', min: 0, max: 1, step: 0.01, value: 0 });
   let dragging = false;
   seekBar.addEventListener('input', () => { dragging = true; });
@@ -789,7 +799,7 @@ export async function createPlayer(root, opts) {
   let rateRaf = 0, wantRate = 1;
   const setSpeed = (r) => {
     wantRate = clamp(r, SPEED_MIN, SPEED_MAX);
-    speed.value = speedU(wantRate);
+    speed.value = speedU(wantRate); paint(speed);
     speedVal.textContent = `${+wantRate.toFixed(2)}×`;
     speed.setAttribute('aria-valuetext', speedVal.textContent);
     if (!rateRaf) rateRaf = requestAnimationFrame(() => { rateRaf = 0; engine.setRate(wantRate); });
@@ -895,7 +905,7 @@ export async function createPlayer(root, opts) {
     for (const [id, g] of [['drums', a * v], ['synth', b * v]]) {   // equal power; 5 ms ramp avoids clicks
       const p = xf[id].gain; p.cancelScheduledValues(now); p.setValueAtTime(p.value, now); p.linearRampToValueAtTime(g < 1e-4 ? 0 : g, now + ramp);
     }
-    xfSlider.value = xfPos;
+    xfSlider.value = xfPos; paint(xfSlider);
     const who = xfPos <= 0.02 ? 'Drum stem' : xfPos >= 0.98 ? 'Transcription' : `mix ${Math.round(100 * a * a)}% stem / ${Math.round(100 * b * b)}% transcription`;
     hearing.textContent = `Hearing: ${who}`;
     hearing.dataset.side = xfPos <= 0.02 ? 'A' : xfPos >= 0.98 ? 'B' : 'mix';
@@ -925,14 +935,22 @@ export async function createPlayer(root, opts) {
   const waveform = opts.peaks ? Waveform.fromJSON(opts.peaks) : (drums?.buffer ? Waveform.fromAudioBuffer(drums.buffer) : null);
   if (waveform) score.setWaveform(waveform);
 
-  engine.on(type => { if (type === 'play' || type === 'pause' || type === 'ended') playBtn.textContent = engine.playing ? 'Pause' : 'Play'; });
+  engine.on(type => {
+    if (type !== 'play' && type !== 'pause' && type !== 'ended') return;
+    playBtn.innerHTML = engine.playing ? ICON_PAUSE : ICON_PLAY;
+    const l = engine.playing ? 'Pause' : 'Play';
+    playBtn.setAttribute('aria-label', l); playBtn.title = `${l} (Space)`;
+    root.dataset.playing = engine.playing ? '1' : '';
+  });
+  root.addEventListener('input', e => { if (e.target.type === 'range') paint(e.target); });
+  root.querySelectorAll('input[type=range]').forEach(paint);
   let raf = 0;
   const frame = () => {
     engine.checkEnded();
     const pos = engine.audiblePosition();
     score.update(pos);
     posLabel.textContent = `${fmt(pos)} / ${fmt(engine.duration)}`;
-    if (!dragging) seekBar.value = pos;
+    if (!dragging) { seekBar.value = pos; paint(seekBar); }
     raf = requestAnimationFrame(frame);
   };
   raf = requestAnimationFrame(frame);

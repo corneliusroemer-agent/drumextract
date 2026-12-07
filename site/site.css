@@ -1,23 +1,21 @@
 .intro p { margin: 0; line-height: 1.5; }
-kbd { border: 1px solid #b9c2ce; border-bottom-width: 2px; border-radius: 3px; padding: 0 4px; font-size: 12px; background: #fff; }
+
 .demos { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; }
 .demo { display: block; border: 1px solid #dde1e7; border-radius: 6px; padding: 10px 12px; text-decoration: none; color: inherit; background: #fbfcfd; }
-.demo:hover { border-color: #2563eb; background: #f3f7ff; }
+.demo:hover { border-color: var(--ink); background: #f3f7ff; }
 .demo b { display: block; font-size: 15px; margin-bottom: 2px; }
 .demo small { color: #5b6b80; display: block; }
 .demo .edited { color: #b45309; font-weight: 600; }
 .attribution { font-size: 12px; color: #5b6b80; }
 .foot { max-width: 1400px; margin: 10px auto 30px; padding: 0 16px; font-size: 12px; color: #5b6b80; }
-.foot a, .attribution a { color: #2563eb; }
+.foot a, .attribution a { color: var(--ink); }
 .drop { display: block; border: 2px dashed #b9c2ce; border-radius: 8px; padding: 22px 16px; text-align: center; cursor: pointer; background: #fbfcfd; }
-.drop:hover, .drop.over { border-color: #2563eb; background: #f3f7ff; }
+.drop:hover, .drop.over { border-color: var(--ink); background: #f3f7ff; }
 .drop b { font-size: 15px; }
-.drop u { color: #2563eb; }
+.drop u { color: var(--ink); }
 .drop small { display: block; margin-top: 6px; color: #5b6b80; }
 .ownrow { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; margin: 10px 0 4px; font-size: 13px; }
 .warn { color: #b45309; }
-button.primary { background: #2563eb; color: #fff; border: 0; border-radius: 5px; padding: 7px 14px; font-weight: 600; cursor: pointer; }
-button.primary:disabled { background: #94a3b8; cursor: default; }
 .badge { display: inline-block; background: #e8eefc; color: #1e40af; border-radius: 4px; padding: 1px 7px; font-size: 12px; font-weight: 600; }
 .stages { list-style: none; padding: 0; margin: 6px 0; font-size: 13px; }
 .stages li { display: grid; grid-template-columns: 210px 1fr 90px; gap: 10px; align-items: center; padding: 3px 0; color: #5b6b80; }
@@ -26,10 +24,10 @@ button.primary:disabled { background: #94a3b8; cursor: default; }
 .stages progress { width: 100%; height: 8px; }
 .stages .ms { text-align: right; font-variant-numeric: tabular-nums; }
 .settings label { white-space: nowrap; }
-button.stepbtn { width: auto; height: auto; min-width: 22px; padding: 0 6px; margin: 0 4px; line-height: 18px; font-size: 13px; }
+button.stepbtn { width: 28px; height: 28px; padding: 0; margin: 0 4px; }
 .exports button { margin-left: 4px; }
 .mstat { margin: -4px 0 8px; font-size: 13px; }
-button.linkbtn { background: none; border: 0; padding: 0; color: #2563eb; text-decoration: underline; cursor: pointer; font-size: 13px; }
+button.linkbtn { background: none; border: 0; padding: 0; color: var(--ink); text-decoration: underline; cursor: pointer; font-size: 13px; }
 .localinfo { font-size: 12px; margin: 6px 0; }
 .localinfo summary { cursor: pointer; color: #5b6b80; }
 .localinfo pre { margin: 4px 0 0; padding: 8px 10px; background: #f6f8fa; border-radius: 5px; white-space: pre-wrap; font-size: 12px; }
