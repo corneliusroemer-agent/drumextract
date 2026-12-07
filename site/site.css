@@ -69,6 +69,11 @@ button, select, input, summary, a { touch-action: manipulation; }
   .dx-speedlbl { display: none; } .dx-loop { padding: 4px 12px; min-height: 32px; }
   .dx-speedbox { flex: 1; min-width: 0; } .dx-speed { flex: 1; width: 0; min-width: 56px; height: 28px; } .dx-speedval { min-width: 2.9em; }
   .dx-status { min-width: 0; margin-left: auto; font-size: 12px; }
+  .dx-volpop { display: none; position: absolute; bottom: calc(100% + 10px); right: -8px; padding: 10px 12px; background: #fff;
+    border: 1px solid #dde1e7; border-radius: 10px; box-shadow: 0 6px 20px rgba(24, 35, 51, .18); }
+  .dx-volbox.open .dx-volpop { display: flex; }
+  .dx-master { width: 150px; height: 28px; }
+  .dx-volbtn { width: 36px; height: 32px; }
   .dx-scorebox { height: calc(100svh - 150px); min-height: 230px; }
 }
 /* landscape phone: room for the whole transport on one line */
