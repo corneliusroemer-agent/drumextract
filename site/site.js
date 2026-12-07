@@ -147,7 +147,7 @@ async function initOwn() {
     cfg.modelBase = abs(cfg.modelBase || 'models/');
     cfg.fileBases = Object.fromEntries(Object.entries(cfg.fileBases || {}).map(([k, v]) => [k, abs(v)]));
     manifest = await mc.loadManifest('models/manifest.json', { modelBase: cfg.modelBase, fileBases: cfg.fileBases || {} });
-  } catch (e) { $('models').textContent = `Models unavailable: ${e.message}`; }
+  } catch (e) { $('models').textContent = `Models unavailable: ${e.message}`; pf.state = 'error'; }
   dev = await deviceInfo();
   const iso = isolation({ maxThreads: Math.min(navigator.hardwareConcurrency || 4, 8) });
   dev.threads = iso.threads;
@@ -156,14 +156,94 @@ async function initOwn() {
   if (dev.mobile) parts.push('phones and tablets: the demo songs work, processing your own song needs a desktop browser');
   $('dev').textContent = parts.join(' · ');
   await showModelStatus();
+  schedulePrefetch();
+}
+
+// ---- model prefetch: download in the background when the connection is probably unmetered ----
+// pf.state: 'checking' | 'ready' | 'downloading' | 'lazy' (download on start) | 'cancelled' | 'error'
+const pf = { state: 'checking', done: 0, total: 0, reason: '', ctrl: null, promise: null, listeners: new Set(), quotaLow: false };
+window.dxPrefetch = pf;   // for tests
+const CANCEL_KEY = 'drumextract-prefetch-cancelled';
+
+// Unmetered-connection and capable-device heuristics. Returns '' when prefetching is OK, else the reason.
+function prefetchBlocker() {
+  if (q.get('prefetch') === '0') return 'disabled by ?prefetch=0';
+  if (localStorage.getItem(CANCEL_KEY)) return 'you cancelled it earlier';
+  const c = navigator.connection;
+  if (c?.saveData) return 'data saver is on';
+  if (c?.type === 'cellular') return 'cellular connection';
+  if (c?.effectiveType && c.effectiveType !== '4g') return `slow connection (${c.effectiveType})`;
+  const smallTouch = matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 768;
+  if (dev?.mobile || smallTouch) return 'phone or tablet';
+  if (!dev?.webgpu && dev?.memoryGB != null && dev.memoryGB < 4) return 'low-memory device';
+  if (pf.quotaLow) return 'too little free storage';
+  return '';
+}
+
+function renderModelStatus() {
+  const size = mc.formatBytes(pf.total), btn = $('mbtn');
+  const set = (text, label) => { $('models').textContent = text; btn.hidden = !label; if (label) btn.textContent = label; };
+  if (pf.state === 'ready') set(`Model ready (${size}, cached in this browser).`);
+  else if (pf.state === 'downloading') set(`Model: downloading ${Math.floor(100 * pf.done / pf.total)}% of ${size} in the background.`, 'cancel');
+  else if (pf.state === 'cancelled') set(`Model download cancelled: it will download when you start (${size}, once).`, 'download now');
+  else if (pf.state === 'error') set(`Model download failed (${pf.reason}): it will retry when you start (${size}).`, 'retry');
+  else if (pf.state === 'lazy') set(`Model: will download when you start (${size}, once; then cached).${pf.reason ? ` Not downloaded in advance: ${pf.reason}.` : ''}`, 'download now');
+  else set('Model: checking cache…');
+  if (pf.quotaLow) $('models').textContent += ' Warning: the browser reports too little free storage to cache it.';
 }
 
 async function showModelStatus() {
   if (!manifest) return;
   const s = await mc.status(manifest);
-  $('models').textContent = s.bytesToDownload
-    ? `First run downloads the models once (${mc.formatBytes(s.bytesToDownload)}); they are kept in this browser's cache for later visits.${s.fitsInQuota === false ? ' Warning: the browser reports too little free storage to cache them.' : ''}`
-    : `Models are cached in this browser (${mc.formatBytes(s.totalBytes)}): no download needed.`;
+  pf.total = s.totalBytes; pf.quotaLow = s.fitsInQuota === false;
+  if (pf.state === 'downloading') return renderModelStatus();
+  if (!s.bytesToDownload) pf.state = 'ready';
+  else if (pf.state === 'checking' || pf.state === 'ready') pf.state = 'lazy';
+  renderModelStatus();
+}
+
+function startPrefetch({ manual = false } = {}) {
+  if (!manifest || pf.state === 'downloading' || pf.state === 'ready') return pf.promise;
+  if (manual) localStorage.removeItem(CANCEL_KEY);
+  pf.ctrl = new AbortController(); pf.state = 'downloading'; pf.done = 0;
+  renderModelStatus();
+  pf.promise = (async () => {
+    const names = Object.keys(manifest.files);
+    let base = 0;
+    try {
+      for (const n of names) {
+        // getModel stores the cache entry only after the whole body arrived and its sha256 matches the manifest
+        await mc.getModel(manifest, n, { signal: pf.ctrl.signal, priority: manual ? 'auto' : 'low', onProgress: (d) => {
+          pf.done = base + d; renderModelStatus(); for (const f of pf.listeners) f(pf.done, pf.total);
+        } });
+        base += manifest.files[n].size;
+      }
+      pf.state = 'ready';
+    } catch (e) {
+      if (pf.ctrl.signal.aborted) pf.state = 'cancelled';
+      else { pf.state = 'error'; pf.reason = String(e.message || e).slice(0, 120); }
+    }
+    renderModelStatus();
+    return pf.state;
+  })();
+  return pf.promise;
+}
+
+$('mbtn').addEventListener('click', () => {
+  if (pf.state === 'downloading') { localStorage.setItem(CANCEL_KEY, '1'); pf.ctrl.abort(); }
+  else startPrefetch({ manual: true });
+});
+
+function schedulePrefetch() {
+  const go = () => {
+    if (pf.state !== 'lazy') return;
+    pf.reason = prefetchBlocker();
+    if (pf.reason) { renderModelStatus(); return; }
+    startPrefetch();
+  };
+  const idle = () => (window.requestIdleCallback ? requestIdleCallback(go, { timeout: 10000 }) : setTimeout(go, 2000));
+  const afterLoad = () => setTimeout(idle, Number(q.get('prefetchDelay') ?? 1500));   // let the page and demo audio load first
+  if (document.readyState === 'complete') afterLoad(); else window.addEventListener('load', afterLoad, { once: true });
 }
 
 async function pick(file) {
@@ -219,6 +299,12 @@ async function process() {
   $('pr-backend').textContent = want === 'auto' ? 'choosing backend…' : backendLabel(want === 'webgpu' ? 'webgpu' : 'wasm', dev?.threads || 1);
   const t0 = performance.now();
   const tick = setInterval(() => { $('pr-elapsed').textContent = `elapsed ${fmtSec(performance.now() - t0)}`; }, 200);
+  if (pf.state === 'downloading') {   // finish the background download instead of starting a second one
+    rows.download.classList.add('active');
+    const upd = (d, t) => { rows.download.querySelector('progress').value = d / t; rows.download.querySelector('.ms').textContent = `${(d / 1e6).toFixed(0)}/${(t / 1e6).toFixed(0)} MB`; };
+    upd(pf.done, pf.total); pf.listeners.add(upd);
+    await pf.promise; pf.listeners.delete(upd);
+  }
   const left = buf.getChannelData(0).slice(), right = (buf.numberOfChannels > 1 ? buf.getChannelData(1) : buf.getChannelData(0)).slice();
   const w = getWorker(want);
   let stageT = performance.now(), active = null;
