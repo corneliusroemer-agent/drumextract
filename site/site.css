@@ -77,3 +77,4 @@ button, select, input, summary, a { touch-action: manipulation; }
   .dx-opts { grid-column: auto; }
   .dx-scorebox { height: calc(100svh - 72px); }
 }
+.foot .credits { font-size: 13px; color: #4a5768; margin: 0 0 6px; }
