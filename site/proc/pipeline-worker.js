@@ -75,9 +75,11 @@ async function run(msg) {
 
   const { left, right } = msg;
   const duration = left.length / 44100;
+  const segMs = [];
   const { drums, no_drums } = await separate(ort, session, left, right, {
-    onProgress: (f) => post({ type: 'progress', stage: 'separate', frac: f }),
+    onProgress: (f, ms) => { segMs.push(Math.round(ms)); post({ type: 'progress', stage: 'separate', frac: f }); },
   });
+  T.segMs = segMs;
   lap('separate');
 
   if (!sessions.adtof) sessions.adtof = { bytes: new Uint8Array(await mc.getModel(manifest, ADTOF)) };

@@ -4,7 +4,7 @@
 // no_drums = bass + other + vocals (as demucs/separate.py writes it), not mix - drums.
 import { SEG, NBINS, NFRAMES, specCaC, ispecCaC, trackStats, plan, WEIGHT, readSegment } from './demucs-dsp.js';
 
-// left/right: Float32Array at 44.1 kHz. onProgress(frac) after each segment.
+// left/right: Float32Array at 44.1 kHz. onProgress(frac, ms) after each segment (ms: that segment's wall time).
 export async function separate(ort, session, left, right, { overlap = 0.25, onProgress } = {}) {
   const L = left.length;
   const { mean, std } = trackStats(left, right);
@@ -17,6 +17,7 @@ export async function separate(ort, session, left, right, { overlap = 0.25, onPr
   const acc = [new Float64Array(SEG), new Float64Array(SEG)];
 
   for (let ci = 0; ci < chunks.length; ci++) {
+    const tSeg = performance.now();
     const { offset, clen, start, trim } = chunks[ci];
     readSegment(left, right, start, mean, std, seg);
     mixBuf.set(seg[0], 0); mixBuf.set(seg[1], SEG);
@@ -36,7 +37,7 @@ export async function separate(ort, session, left, right, { overlap = 0.25, onPr
     }
     for (let n = 0; n < clen; n++) sumW[offset + n] += WEIGHT[n];
     res.spec_out.dispose?.(); res.wave_out.dispose?.();
-    onProgress?.((ci + 1) / chunks.length);
+    onProgress?.((ci + 1) / chunks.length, performance.now() - tSeg);
   }
   // undo track normalisation; no_drums is the sum of 3 sources, each de-normalised (3 * mean)
   for (let s = 0; s < 2; s++) {
