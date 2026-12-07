@@ -1,7 +1,7 @@
 // DrumExtract browser player. Plain ES module, no dependencies, no build step.
 //
 // Modules (each usable on its own):
-//   AudioEngine  one AudioContext clock; one AudioBuffer per stem; play/pause/seek/rate; per-track dB + mute
+//   AudioEngine  one AudioContext clock; one AudioBuffer per stem; play/pause/seek/rate/loop; per-track dB + mute
 //   Synth        lookahead scheduler that plays the hit list through short synthesized drum voices
 //   Waveform     min/max peaks (from a decoded AudioBuffer, or from server JSON of the same shape)
 //   Score        editable lane grid (rows = BD/SD/HH/TT/CY, columns = grid cells) with highlight + waveform
@@ -9,7 +9,8 @@
 //
 // Data in:  { stems: {drums, no_drums, mix} urls or AudioBuffers, hits: [{t, lane, vel}], cells: [{t, bar, beat, sub}] }
 // The clock: position(ctxTime) = anchor.pos + (ctxTime - anchor.ctx) * rate. Every consumer (sources,
-// synth, highlight) derives from that one mapping, so nothing can drift; seek/rate just move the anchor.
+// synth, highlight) derives from that one mapping, so nothing can drift; seek, rate changes and loop wraps
+// just add an anchor (a restart of every source at one context time).
 
 export const LANES = ['CY', 'HH', 'TT', 'SD', 'BD'];   // display order, top to bottom
 export const LANE_NAMES = { CY: 'Cymbal', HH: 'Hi-hat', TT: 'Toms', SD: 'Snare', BD: 'Kick' };
@@ -46,12 +47,17 @@ export class AudioEngine {
     this.ctx = ctx || new AudioContext(sampleRate ? { latencyHint: 'interactive', sampleRate } : { latencyHint: 'interactive' });
     this.master = new GainNode(this.ctx);
     this.master.connect(this.ctx.destination);
-    this.tracks = new Map();     // id -> {id, gain, buffer, src, db, muted, loading}
+    this.tracks = new Map();     // id -> {id, gain, buffer, srcs, db, muted, loading}
     this.duration = 0;
     this.rate = 1;
     this.playing = false;
-    this._a = { ctx: 0, pos: 0, rate: 1 };  // current anchor
-    this._prev = null;                       // previous anchor, valid until _a.ctx (rate changes only)
+    this._pos = 0;               // position while paused
+    // While playing: anchors [{ctx, pos, rate, wrap?}] sorted by ctx. Each one is a sample-accurate restart of
+    // every source (play, seek, rate change, loop wrap); between two anchors the clock runs linearly.
+    this._anchors = [];
+    this.loop = null;            // {a, b} in seconds, or null
+    this.loopLookahead = 0.25; this.hiddenLoopLookahead = 1.5;   // s; wraps are scheduled this far ahead
+    this._loopTimer = null;
     this._listeners = new Set();
   }
 
@@ -59,19 +65,31 @@ export class AudioEngine {
   _emit(type, detail) { for (const fn of this._listeners) fn(type, detail); }
 
   // --- clock
+  _anchorAt(ctxTime) {
+    const A = this._anchors;
+    let i = A.length - 1;
+    while (i > 0 && A[i].ctx > ctxTime) i--;
+    return A[i];
+  }
   positionAt(ctxTime) {
-    if (!this.playing) return this._a.pos;
-    const a = (ctxTime < this._a.ctx && this._prev) ? this._prev : this._a;
+    if (!this.playing) return this._pos;
+    const a = this._anchorAt(ctxTime);
     return a.pos + Math.max(0, ctxTime - a.ctx) * a.rate;
   }
   get position() { return this.positionAt(this.ctx.currentTime); }
-  ctxTimeOf(pos) {   // inverse mapping, for scheduling
-    const a = (this._prev && pos < this._a.pos) ? this._prev : this._a;
-    return a.ctx + (pos - a.pos) / a.rate;
+  // the clock as linear pieces covering context times [c0, c1): [{ctx0, ctx1, anchor}] (for scheduling)
+  segments(c0, c1) {
+    const out = [], A = this._anchors;
+    if (!this.playing) return out;
+    for (let i = 0; i < A.length; i++) {
+      const s = Math.max(c0, A[i].ctx), e = Math.min(c1, i + 1 < A.length ? A[i + 1].ctx : Infinity);
+      if (e > s) out.push({ ctx0: s, ctx1: e, anchor: A[i] });
+    }
+    return out;
   }
   // position the listener hears now (ctx.currentTime runs ahead of the speaker by the output latency)
   audiblePosition() {
-    if (!this.playing) return this._a.pos;
+    if (!this.playing) return this._pos;
     let t = this.ctx.currentTime;
     const ts = this.ctx.getOutputTimestamp ? this.ctx.getOutputTimestamp() : null;
     if (ts && ts.contextTime > 0) t = ts.contextTime + (performance.now() - ts.performanceTime) / 1000;
@@ -81,7 +99,7 @@ export class AudioEngine {
   // --- tracks
   addBus(id, db = 0, muted = false) {
     if (this.tracks.has(id)) return this.tracks.get(id);
-    const t = { id, gain: new GainNode(this.ctx, { gain: 0 }), buffer: null, src: null, db, muted, loading: null };
+    const t = { id, gain: new GainNode(this.ctx, { gain: 0 }), buffer: null, srcs: [], db, muted, loading: null };
     t.gain.connect(this.master);
     this.tracks.set(id, t);
     this._applyGain(t, true);
@@ -97,7 +115,7 @@ export class AudioEngine {
         if (s.buffer) t.buffer = s.buffer;   // already decoded (in-browser processing)
         else t.buffer = await this.ctx.decodeAudioData(await fetchWithProgress(s.url, onProgress && ((got, total) => onProgress(s.id, got, total))));
         this.duration = Math.max(this.duration, t.buffer.duration);
-        if (this.playing) this._startTrack(t, this.ctx.currentTime + START_DELAY);
+        if (this.playing) this._joinTrack(t);
         this._emit('loaded', s.id);
       })();
       return t.loading;
@@ -111,52 +129,73 @@ export class AudioEngine {
     else t.gain.gain.setTargetAtTime(g, this.ctx.currentTime, 0.01);  // 10 ms smoothing, no zipper clicks
   }
 
-  // --- transport
-  _startTrack(t, when) {
-    if (!t.buffer) return;
-    const pos = this.positionAt(when);
-    if (pos >= t.buffer.duration) return;
-    const src = new AudioBufferSourceNode(this.ctx, { buffer: t.buffer, playbackRate: this.rate });
+  // --- sources
+  _startSrc(t, when, pos, rate) {
+    if (!t.buffer || pos >= t.buffer.duration) return;
+    const src = new AudioBufferSourceNode(this.ctx, { buffer: t.buffer, playbackRate: rate });
     src.connect(t.gain);
-    src.onended = () => src.disconnect();
+    src.startAt = when; src.stopAt = Infinity;
+    src.onended = () => { src.disconnect(); const i = t.srcs.indexOf(src); if (i >= 0) t.srcs.splice(i, 1); };
     src.start(when, pos);
-    t.src = src;
+    t.srcs.push(src);
   }
-  _startAll(pos, when) {
-    this._a = { ctx: when, pos, rate: this.rate };
-    this.playing = true;
-    for (const t of this.tracks.values()) this._startTrack(t, when);
+  // end t's sources at `when` (never later than an end already scheduled); ones that would start at or after it never play
+  _stopTrack(t, when) {
+    for (const s of t.srcs) {
+      if (when >= s.stopAt) continue;
+      s.stopAt = when;
+      try { s.stop(s.startAt >= when ? 0 : when); } catch (e) { /* already stopped */ }
+    }
   }
-  _stopAll(when) {
-    for (const t of this.tracks.values()) if (t.src) { try { t.src.stop(when); } catch (e) { /* not started */ } t.src = null; }
+  // restart every source at anchor.ctx from anchor.pos at anchor.rate; anchors at or after it are superseded
+  _restartAt(anchor) {
+    const now = this.ctx.currentTime;
+    const A = this._anchors.filter(a => a.ctx < anchor.ctx);
+    while (A.length > 1 && A[1].ctx <= now) A.shift();   // pieces entirely in the past
+    A.push(anchor);
+    this._anchors = A;
+    for (const t of this.tracks.values()) { this._stopTrack(t, anchor.ctx); this._startSrc(t, anchor.ctx, anchor.pos, anchor.rate); }
+    this._emit('reanchor', { when: anchor.ctx });
   }
+  // a track decoded while playing: start it in sync now, and at every restart already scheduled
+  _joinTrack(t) {
+    const when = this.ctx.currentTime + START_DELAY;
+    this._startSrc(t, when, this.positionAt(when), this._anchorAt(when).rate);
+    for (const a of this._anchors) if (a.ctx > when) { this._stopTrack(t, a.ctx); this._startSrc(t, a.ctx, a.pos, a.rate); }
+  }
+
+  // --- transport
   async play() {
     if (this.playing) return;
-    await this.ctx.resume();
-    if (this._a.pos >= this.duration - 0.01) this._a.pos = 0;
-    this._prev = null;
-    this._startAll(this._a.pos, this.ctx.currentTime + START_DELAY);
+    const resumed = this.ctx.resume();   // called synchronously inside the user's gesture (iOS needs that)
+    await resumed;
+    if (this.playing) return;
+    if (this._pos >= this.duration - 0.01) this._pos = this.loop ? this.loop.a : 0;
+    this.playing = true;
+    this._anchors = [];
+    this._restartAt({ ctx: this.ctx.currentTime + START_DELAY, pos: this._pos, rate: this.rate });
+    this._syncLoopTimer();
     this._emit('play');
   }
   pause() {
     if (!this.playing) return;
     const pos = clamp(this.position, 0, this.duration);
-    this._stopAll();
+    const now = this.ctx.currentTime;
+    for (const t of this.tracks.values()) this._stopTrack(t, now);
     this.playing = false;
-    this._prev = null;
-    this._a = { ctx: this.ctx.currentTime, pos, rate: this.rate };
+    this._anchors = [];
+    this._pos = pos;
+    this._syncLoopTimer();
     this._emit('pause');
   }
   toggle() { return this.playing ? this.pause() : this.play(); }
   seek(pos) {
     pos = clamp(pos, 0, this.duration);
-    this._prev = null;
     if (this.playing) {
-      const when = this.ctx.currentTime + START_DELAY;
-      this._stopAll(when);
-      this._startAll(pos, when);
+      this._restartAt({ ctx: this.ctx.currentTime + START_DELAY, pos, rate: this.rate });
+      this._tickLoop();
     } else {
-      this._a = { ctx: this.ctx.currentTime, pos, rate: this.rate };
+      this._pos = pos;
     }
     this._emit('seek', pos);
   }
@@ -168,21 +207,54 @@ export class AudioEngine {
     if (this.playing) {
       const when = this.ctx.currentTime + START_DELAY;
       const pos = this.positionAt(when);
-      this._prev = { ...this._a };
-      this._stopAll(when);
       this.rate = rate;
-      this._startAll(pos, when);
+      this._restartAt({ ctx: when, pos, rate });
+      this._tickLoop();
     } else {
       this.rate = rate;
-      this._a = { ...this._a, rate };
     }
     this._emit('rate', rate);
   }
-  // call from the UI loop; stops at the end of the longest track
+
+  // --- loop: {a, b} in seconds (the whole song: {a: 0, b: duration}), or null. At b every source restarts at a,
+  // scheduled ahead on the audio clock, so the wrap is sample-accurate and gapless. Started outside [a, b), playback
+  // runs to the end of the song and then wraps to a.
+  setLoop(range) {
+    const r = range && { a: clamp(range.a, 0, this.duration), b: clamp(range.b, 0, this.duration) };
+    this.loop = r && r.b - r.a >= 0.05 ? r : null;
+    if (this.playing) {
+      const when = this.ctx.currentTime + START_DELAY;
+      // a wrap of the previous loop that has not happened yet: replace it by a seamless restart
+      if (this._anchors.some(a => a.wrap && a.ctx >= when)) this._restartAt({ ctx: when, pos: this.positionAt(when), rate: this.rate });
+      this._tickLoop();
+    }
+    this._syncLoopTimer();
+    this._emit('loop', this.loop);
+  }
+  _syncLoopTimer() {
+    const want = this.playing && this.loop;
+    if (want && !this._loopTimer) this._loopTimer = setInterval(() => this._tickLoop(), 25);
+    else if (!want && this._loopTimer) { clearInterval(this._loopTimer); this._loopTimer = null; }
+  }
+  _tickLoop() {
+    if (!this.playing || !this.loop) return;
+    const { a, b } = this.loop, now = this.ctx.currentTime;
+    const ahead = (typeof document !== 'undefined' && document.hidden) ? this.hiddenLoopLookahead : this.loopLookahead;
+    for (let guard = 0; guard < 64; guard++) {
+      const last = this._anchors[this._anchors.length - 1];
+      const end = last.pos < b - 1e-6 ? b : this.duration;
+      let when = last.ctx + Math.max(0, end - last.pos) / last.rate;
+      if (when > now + ahead) break;
+      if (when < now + 0.005) when = now + START_DELAY;   // timer stalled past the loop end: wrap as soon as possible
+      this._restartAt({ ctx: when, pos: a, rate: last.rate, wrap: true });
+      this._emit('wrap', { when });
+    }
+  }
+  // call from the UI loop; stops at the end of the longest track (unless looping)
   checkEnded() {
-    if (this.playing && this.duration && this.position >= this.duration) {
+    if (this.playing && !this.loop && this.duration && this.position >= this.duration) {
       this.pause();
-      this._a.pos = this.duration;
+      this._pos = this.duration;
       this._emit('ended');
     }
   }
@@ -242,30 +314,37 @@ export const VOICES = {
 };
 
 export class Synth {
-  // Plays hits through engine bus `busId`. Each hit is scheduled at engine.ctxTimeOf(hit.t), i.e. on the
-  // same clock mapping as the stems, so it stays in sync at any rate (voices keep their pitch).
+  // Plays hits through engine bus `busId`. Works in windows of context time: for each linear piece of the
+  // engine clock in the window (engine.segments), the hits inside it are scheduled on that piece's mapping,
+  // so they stay in sync with the stems at any rate and across loop wraps (voices keep their pitch).
   constructor(engine, { busId = 'synth', db = -6, muted = false, lookahead = 0.2, hiddenLookahead = 1.5, interval = 25 } = {}) {
     this.engine = engine;
     this.ctx = engine.ctx;
     this.out = engine.addBus(busId, db, muted).gain;
     this.lookahead = lookahead; this.hiddenLookahead = hiddenLookahead;
     this.hits = [];
-    this._next = 0;
-    this._voices = [];       // {end, nodes}
+    this._until = 0;         // context time up to which hits are scheduled
+    this._voices = [];       // {start, end, nodes}
     this.log = null;         // set to [] to record {t, lane, when} (tests)
-    engine.on(type => { if (type === 'play' || type === 'seek' || type === 'rate' || type === 'pause') this._reset(); });
+    engine.on((type, d) => {
+      if (type === 'play' || type === 'seek' || type === 'pause') this._reset();
+      else if (type === 'reanchor') this._rewind(d.when);   // rate change, loop wrap: the clock changes at d.when
+    });
     this._timer = setInterval(() => this._schedule(), interval);
   }
   setHits(hits) { this.hits = hits.slice().sort((a, b) => a.t - b.t); this._reset(); }
   destroy() { clearInterval(this._timer); this._cancel(); }
-  _cancel() { for (const v of this._voices) for (const n of v.nodes) { try { n.stop(); } catch (e) { /* ok */ } } this._voices = []; }
-  _reset() {
-    this._cancel();
-    const e = this.engine;
-    const from = e.playing ? e.positionAt(this.ctx.currentTime) : e.position;
-    this._next = lowerBound(this.hits, from - 1e-6, h => h.t);
-    this._schedule();
+  // stop voices that start at or after `from` (all by default)
+  _cancel(from = -Infinity) {
+    const keep = [];
+    for (const v of this._voices) {
+      if (v.start < from) { keep.push(v); continue; }
+      for (const n of v.nodes) { try { n.stop(); } catch (e) { /* ok */ } }
+    }
+    this._voices = keep;
   }
+  _reset() { this._cancel(); this._until = this.ctx.currentTime; this._schedule(); }
+  _rewind(when) { this._cancel(when); this._until = Math.min(this._until, when); this._schedule(); }
   _schedule() {
     const e = this.engine;
     if (!e.playing) return;
@@ -273,17 +352,20 @@ export class Synth {
     this._voices = this._voices.filter(v => v.end > now);
     // background tabs clamp timers to >= 1 s, so look further ahead when hidden
     const ahead = (typeof document !== 'undefined' && document.hidden) ? this.hiddenLookahead : this.lookahead;
-    const horizon = e.positionAt(now + ahead);
-    while (this._next < this.hits.length && this.hits[this._next].t < horizon) {
-      const h = this.hits[this._next++];
-      const when = e.ctxTimeOf(h.t);
-      if (when < now - 0.01) continue;    // late (timer stalled): drop rather than flam
-      const voice = VOICES[h.lane];
-      if (!voice) continue;
-      const nodes = voice(this.ctx, this.out, Math.max(when, now), clamp((h.vel ?? 100) / 127, 0.05, 1));
-      this._voices.push({ end: when + 1.2, nodes });
-      if (this.log) this.log.push({ t: h.t, lane: h.lane, when });
+    const c0 = Math.max(this._until, now - 0.01), c1 = now + ahead;   // older than 10 ms (timer stalled): dropped, not flammed
+    if (c1 <= c0) return;
+    for (const { ctx0, ctx1, anchor: a } of e.segments(c0, c1)) {
+      const p0 = a.pos + (ctx0 - a.ctx) * a.rate, p1 = a.pos + (ctx1 - a.ctx) * a.rate;
+      for (let i = lowerBound(this.hits, p0, h => h.t); i < this.hits.length && this.hits[i].t < p1; i++) {
+        const h = this.hits[i], voice = VOICES[h.lane];
+        if (!voice) continue;
+        const when = a.ctx + (h.t - a.pos) / a.rate;
+        const nodes = voice(this.ctx, this.out, Math.max(when, now), clamp((h.vel ?? 100) / 127, 0.05, 1));
+        this._voices.push({ start: when, end: when + 1.2, nodes });
+        if (this.log) this.log.push({ t: h.t, lane: h.lane, when });
+      }
     }
+    this._until = c1;
   }
 }
 
@@ -364,7 +446,13 @@ export class Score {
     this.follow = true;
     this._cur = -2; this._curRow = -1;
     container.classList.add('dx-score');
-    container.addEventListener('click', e => this._click(e));
+    container.addEventListener('click', e => {   // the click that ends a drag / long-press selection is not a seek
+      if (this._selEnd && performance.now() - this._selEnd < 400) { this._selEnd = 0; return; }
+      this._selEnd = 0;
+      this._click(e);
+    });
+    this.loopBars = null;   // [first, last] bar numbers of the selected loop range, or null
+    this._initLoopSelect();
     if (typeof ResizeObserver !== 'undefined') {
       let pending = 0;
       this._ro = new ResizeObserver(() => {
@@ -435,6 +523,7 @@ export class Score {
         cellsOfBar.forEach((ci, k) => { this.cellX[ci] = this.labelW + j * barW + (off + k) * w; this.cellW[ci] = w; this.cellRow[ci] = r; });
       });
       el(svg, 'rect', { x: this.labelW, y: head, width: rowBars.length * barW, height: gridH, class: 'dx-bg' });
+      const loopG = el(svg, 'g', { class: 'dx-loop' });
       rowBars.forEach((cellsOfBar, j) => {   // part of a cut bar outside the song: shaded
         const x0 = this.labelW + j * barW, xa = this.cellX[cellsOfBar[0]], ci = cellsOfBar[cellsOfBar.length - 1], xb = this.cellX[ci] + this.cellW[ci];
         if (xa - x0 > 1) el(svg, 'rect', { x: x0, y: head, width: xa - x0, height: gridH, class: 'dx-out' });
@@ -460,13 +549,101 @@ export class Score {
       const hitsG = el(svg, 'g', { class: 'dx-hits' });
       const ph = el(svg, 'line', { x1: -10, x2: -10, y1: head - 4, y2: H - 2, class: 'dx-playhead' });
       this.container.appendChild(svg);
-      this.rows.push({ svg, idx, hl, ph, wave, hitsG, x0: this.labelW, x1: xEnd });
+      const rbars = rowBars.map((cellsOfBar, j) => ({ bar: this.cells[cellsOfBar[0]].bar, x0: this.labelW + j * barW, x1: this.labelW + (j + 1) * barW }));
+      this.rows.push({ svg, idx, hl, ph, wave, hitsG, loopG, bars: rbars, x0: this.labelW, x1: xEnd });
     }
     this._drawWaves();
+    this._drawLoop();
     this._assign();
     this._drawAllHits();
     this.renderMs = performance.now() - t0;
   }
+  // ---- loop range: selected by dragging across the bar numbers (mouse), shift-click, or long-press + drag (touch)
+  _barAt(row, x) { for (const b of row.bars) if (x >= b.x0 && x < b.x1) return b.bar; return null; }
+  _headerBarAt(cx, cy) {   // bar number under a client point in any row's header (or anywhere in the row while dragging)
+    const svg = document.elementFromPoint(cx, cy)?.closest?.('svg.dx-row');
+    if (!svg || !this.container.contains(svg)) return null;
+    const row = this.rows[Number(svg.dataset.row)], box = svg.getBoundingClientRect();
+    return this._barAt(row, clamp(cx - box.left, row.x0, row.x1 - 0.01));
+  }
+  _inHeader(e) {
+    const svg = e.target.closest?.('svg.dx-row');
+    if (!svg) return null;
+    const row = this.rows[Number(svg.dataset.row)], box = svg.getBoundingClientRect(), x = e.clientX - box.left, y = e.clientY - box.top;
+    return y < this.head && x >= row.x0 && x < row.x1 ? this._barAt(row, x) : null;
+  }
+  _initLoopSelect() {
+    const c = this.container;
+    let sel = null;   // {anchor, moved}
+    const update = (bar) => { if (bar == null || !sel) return; if (bar !== sel.anchor) sel.moved = true; this.setLoopBars([sel.anchor, bar], false); };
+    const finish = (commit) => {
+      if (!sel) return;
+      if (commit && (sel.moved || sel.touch)) { this._selAnchor = sel.anchor; this._selEnd = performance.now(); this.setLoopBars(this.loopBars, true); }
+      else if (!sel.moved && !sel.touch) this.setLoopBars(sel.prev, false);   // plain click: keep the old range, click seeks
+      sel = null;
+    };
+    // mouse / pen: press on a bar number and drag
+    c.addEventListener('pointerdown', e => {
+      if (e.pointerType === 'touch' || e.button !== 0 || e.shiftKey) return;
+      const bar = this._inHeader(e);
+      if (bar == null) return;
+      sel = { anchor: bar, moved: false, prev: this.loopBars };
+      const move = ev => { if (sel && ev.buttons & 1) update(this._headerBarAt(ev.clientX, ev.clientY)); };
+      const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); finish(true); };
+      window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
+    });
+    // touch: long-press on a bar number, then drag (a short tap still seeks, a swipe still scrolls)
+    let timer = 0, start = null;
+    c.addEventListener('touchstart', e => {
+      if (e.touches.length !== 1) return;
+      const tch = e.touches[0], bar = this._inHeader({ target: e.target, clientX: tch.clientX, clientY: tch.clientY });
+      if (bar == null) return;
+      start = { x: tch.clientX, y: tch.clientY };
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        sel = { anchor: bar, moved: false, touch: true, prev: this.loopBars };
+        this.setLoopBars([bar, bar], false);
+        navigator.vibrate?.(15);
+      }, 450);
+    }, { passive: true });
+    c.addEventListener('touchmove', e => {
+      const tch = e.touches[0];
+      if (sel?.touch) { e.preventDefault(); update(this._headerBarAt(tch.clientX, tch.clientY)); return; }
+      if (start && Math.hypot(tch.clientX - start.x, tch.clientY - start.y) > 10) { clearTimeout(timer); start = null; }
+    }, { passive: false });
+    const end = () => { clearTimeout(timer); start = null; if (sel?.touch) finish(true); };
+    c.addEventListener('touchend', end); c.addEventListener('touchcancel', end);
+    c.addEventListener('contextmenu', e => { if (sel?.touch) e.preventDefault(); });   // long-press menu
+  }
+  // set the range ([a, b] bar numbers, any order) or clear it (null); notify = tell onLoopSelect (end of a gesture)
+  setLoopBars(bars, notify = true) {
+    this.loopBars = bars ? [Math.min(bars[0], bars[1]), Math.max(bars[0], bars[1])] : null;
+    this._drawLoop();
+    if (notify) this.onLoopSelect?.(this.loopRange());
+  }
+  // the selected range in seconds: {a, b, bars: [first, last]}, or null
+  loopRange() {
+    if (!this.loopBars || !this.cells.length) return null;
+    const [lo, hi] = this.loopBars, C = this.cells;
+    const i0 = C.findIndex(c => c.bar >= lo);
+    if (i0 < 0) return null;
+    const i1 = C.findIndex(c => c.bar > hi);
+    return { a: C[i0].t, b: i1 < 0 ? this._cellEnd(C.length - 1) : C[i1].t, bars: [lo, hi] };
+  }
+  _drawLoop() {
+    if (!this.rows) return;
+    for (const row of this.rows) {
+      row.loopG.replaceChildren();
+      if (!this.loopBars) continue;
+      const [lo, hi] = this.loopBars;
+      const bs = row.bars.filter(b => b.bar >= lo && b.bar <= hi);
+      if (!bs.length) continue;
+      const x = bs[0].x0, w = bs[bs.length - 1].x1 - x;
+      el(row.loopG, 'rect', { x, y: 0, width: w, height: this.head - 2, class: 'dx-loophead' });
+      el(row.loopG, 'rect', { x, y: this.head, width: w, height: this.gridH, class: 'dx-loopbody' });
+    }
+  }
+  clearLoop() { if (this.loopBars) this.setLoopBars(null, true); }
   _cellEnd(i) { return i + 1 < this.cells.length ? this.cells[i + 1].t : this.cells[i].t + (i > 0 ? this.cells[i].t - this.cells[i - 1].t : 0.125); }
   // seconds at pixel x within a row (piecewise linear across that row's cells)
   _tOf(row, x) {
@@ -505,8 +682,15 @@ export class Score {
     const r = Number(svg.dataset.row), row = this.rows[r];
     const box = svg.getBoundingClientRect();
     const x = e.clientX - box.left, y = e.clientY - box.top;
+    if (y < this.head && (x < row.x0 || x >= row.x1)) { this.setLoopBars(null, true); return; }   // empty header area
     if (x < row.x0 || x >= row.x1) return;
     const t = this._tOf(row, x);
+    if (y < this.head && e.shiftKey) {   // extend the loop range to this bar
+      const bar = this._barAt(row, x), from = this.loopBars ? this._selAnchor : (this._cur >= 0 ? this.cells[this._cur].bar : bar);
+      this._selAnchor = from;
+      this.setLoopBars([from, bar], true);
+      return;
+    }
     if (y < this.head || y > this.head + this.gridH || e.shiftKey) { this.onSeek?.(t); return; }   // header / waveform: seek
     // cell under the pointer
     let ci = row.idx[0];
@@ -619,10 +803,12 @@ export async function createPlayer(root, opts) {
     if (e.timeStamp - lastUp < 400) { setSpeed(1); lastUp = 0; } else lastUp = e.timeStamp;
   });
   const follow = h('input', { type: 'checkbox', class: 'dx-follow', checked: '' });
+  const loopBtn = h('button', { type: 'button', class: 'dx-loop', 'aria-pressed': 'false',
+    title: 'Loop the song, or the bars you select: drag across the bar numbers (shift-click extends; long-press and drag on touch). L toggles, Esc clears the bars.' }, 'Loop');
   const mixer = h('div', { class: 'dx-mixer' });
   const scoreBox = h('div', { class: 'dx-scorebox' });
   root.append(h('div', { class: 'dx-transport' }, playBtn, posLabel, seekBar,
-                h('span', { class: 'dx-opts' }, h('label', { class: 'dx-speedbox' }, 'Speed ', speed, speedVal), h('label', {}, follow, ' Follow'), status)), mixer, scoreBox);
+                h('span', { class: 'dx-opts' }, h('label', { class: 'dx-speedbox' }, h('span', { class: 'dx-speedlbl' }, 'Speed'), speed, speedVal), loopBtn, h('label', {}, follow, ' Follow'), status)), mixer, scoreBox);
 
   // save: debounced POST of the full hit list (the server owns exports)
   let saveTimer = null;
@@ -644,6 +830,28 @@ export async function createPlayer(root, opts) {
     onEdit: (hs) => { hits = hs; synth.setHits(hits); status.textContent = 'editing...'; save(); },
   });
   follow.addEventListener('change', () => { score.follow = follow.checked; });
+
+  // loop: the whole song, or the bar range selected in the score (selecting one turns looping on)
+  let loopOn = false, loopRange = null;
+  const applyLoop = () => {
+    engine.setLoop(loopOn ? (loopRange || { a: 0, b: engine.duration }) : null);
+    loopBtn.setAttribute('aria-pressed', String(loopOn));
+    const r = loopRange?.bars;
+    loopBtn.textContent = !loopOn ? 'Loop' : r ? `Loop ${r[0] + 1}${r[1] > r[0] ? `–${r[1] + 1}` : ''}` : 'Loop all';
+    root.dataset.loop = loopOn ? 'on' : 'off';
+  };
+  const setLoopOn = on => { loopOn = on; applyLoop(); };
+  loopBtn.addEventListener('click', () => setLoopOn(!loopOn));
+  score.onLoopSelect = r => {
+    loopRange = r;
+    if (r) {
+      loopOn = true;
+      const pos = engine.position;
+      if (pos < r.a || pos >= r.b) engine.seek(r.a);
+    }
+    applyLoop();
+  };
+  root.dataset.loop = 'off';
 
   const drumsCard = h('div', { class: 'dx-track dx-drums' });   // drum stem + transcription: one shared card
   mixer.append(drumsCard);
@@ -732,13 +940,16 @@ export async function createPlayer(root, opts) {
     const typing = /INPUT|SELECT|TEXTAREA|BUTTON/.test(document.activeElement?.tagName) && !(document.activeElement?.type === 'range' || document.activeElement?.type === 'checkbox');
     if (e.code === 'Space' && !/INPUT|SELECT|TEXTAREA|BUTTON/.test(document.activeElement?.tagName)) { e.preventDefault(); engine.toggle(); }
     else if (e.code === 'KeyT' && !e.ctrlKey && !e.metaKey && !e.altKey && !typing) { e.preventDefault(); flipAB(); }
+    else if (e.code === 'KeyL' && !e.ctrlKey && !e.metaKey && !e.altKey && !typing) { e.preventDefault(); setLoopOn(!loopOn); }
+    else if (e.code === 'Escape' && score.loopBars) { score.clearLoop(); }
   };
   document.addEventListener('keydown', onKey);
 
   return {
     engine, synth, score, waveform, loadMs, setXfade, flipAB, setSpeed, get speed() { return wantRate; }, get xfade() { return xfPos; }, xfGain: xf, get drumsDb() { return drumsDb; },
     get hits() { return hits; },
-    setGrid(cells) { score.setGrid(cells); score.setHits(hits); },          // settings change: audio untouched
+    setGrid(cells) { score.setGrid(cells); score.setHits(hits); if (loopRange) { loopRange = score.loopRange(); applyLoop(); } },   // settings change: audio untouched
+    setLoop(on) { setLoopOn(on); }, setLoopBars(bars) { score.setLoopBars(bars, true); }, get loop() { return engine.loop; },
     setHits(hs) { hits = hs.slice(); score.setHits(hits); synth.setHits(hits); },
     destroy() { cancelAnimationFrame(raf); cancelAnimationFrame(rateRaf); document.removeEventListener('keydown', onKey); score.destroy(); synth.destroy(); engine.pause(); engine.ctx.close(); root.replaceChildren(); },
   };

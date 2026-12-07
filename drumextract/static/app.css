@@ -59,6 +59,11 @@ button { cursor: pointer; }
 .dx-speed { width: 130px; margin: 0; }
 .dx-speedval { display: inline-block; min-width: 3.4em; font-variant-numeric: tabular-nums; cursor: pointer; user-select: none; touch-action: manipulation; }
 .dx-opts { display: contents; }
+.dx-loop { padding: 3px 10px; border: 1px solid #b9c2ce; border-radius: 4px; background: #fff; font-weight: 600; white-space: nowrap; }
+.dx-loop[aria-pressed=true] { background: #b45309; border-color: #b45309; color: #fff; }
+.dx-loophead { fill: #b45309; fill-opacity: .28; }
+.dx-loopbody { fill: #f59e0b; fill-opacity: .10; }
+[data-loop=off] .dx-loophead { fill-opacity: .12; } [data-loop=off] .dx-loopbody { fill-opacity: .04; }
 .dx-pos { flex-shrink: 0; white-space: nowrap; } .dx-transport label { white-space: nowrap; }
 .dx-play, .dx-ab, .dx-score, .dx-transport, .dx-mixer { touch-action: manipulation; }
 @media (pointer: coarse) { .dx-abhint { display: none; } }

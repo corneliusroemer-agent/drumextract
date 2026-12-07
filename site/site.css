@@ -61,12 +61,13 @@ button, select, input, summary, a { touch-action: manipulation; }
   body[data-view=job] { padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px)); }
   .dx-transport { position: fixed; top: auto; left: 0; right: 0; bottom: 0; z-index: 10; margin: 0;
     display: grid; grid-template-columns: auto auto 1fr; gap: 4px 10px; padding: 8px 12px calc(8px + env(safe-area-inset-bottom, 0px));
-    background: rgba(255, 255, 255, .97); border-top: 1px solid #dde1e7; box-shadow: 0 -2px 10px rgba(24, 35, 51, .08); }
+    background: #fff; border-top: 1px solid #dde1e7; box-shadow: 0 -2px 10px rgba(24, 35, 51, .08); }
   .dx-play { width: 68px; height: 40px; font-size: 15px; }
   .dx-pos { width: auto; white-space: nowrap; font-size: 13px; }
   .dx-seek { width: 100%; min-width: 0; height: 32px; margin: 0; }
-  .dx-opts { display: flex; grid-column: 1 / -1; gap: 16px; align-items: center; font-size: 13px; }
-  .dx-speedbox { flex: 1; } .dx-speed { flex: 1; width: auto; min-width: 80px; height: 28px; }
+  .dx-opts { display: flex; grid-column: 1 / -1; gap: 12px; align-items: center; font-size: 13px; }
+  .dx-speedlbl { display: none; } .dx-loop { padding: 4px 12px; min-height: 32px; }
+  .dx-speedbox { flex: 1; min-width: 0; } .dx-speed { flex: 1; width: 0; min-width: 56px; height: 28px; } .dx-speedval { min-width: 2.9em; }
   .dx-status { min-width: 0; margin-left: auto; font-size: 12px; }
   .dx-scorebox { height: calc(100svh - 150px); min-height: 230px; }
 }
