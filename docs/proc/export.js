@@ -1,7 +1,7 @@
 // Port of drumextract/export.py: settings, grid for the player, MIDI (raw + quantized), ASCII tab, MusicXML.
 // Settings/analysis objects use the Python JSON key names (resolution, tempo_factor, first_downbeat, ...).
 // Hits are [{t, lane, vel}]. Output is byte-identical to the Python app (see grid_parity.md).
-import { TempoMap, applyOverrides, quantizeHits, subsPerBeat, pyRound, pyFormat, percentile, roundHalfEven } from './grid.js?v=3a5c78a4ca';
+import { TempoMap, applyOverrides, quantizeHits, subsPerBeat, pyRound, pyFormat, percentile, roundHalfEven } from './grid.js?v=7db2f20dc8';
 
 export const LANES = { CY: 49, HH: 42, TT: 47, SD: 38, BD: 36 };
 export const RESOLUTIONS = [8, 12, 16, 24, 32];

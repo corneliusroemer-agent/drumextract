@@ -1,10 +1,10 @@
 // Static (GitHub Pages) shell: home (hero player, song picker, own song), in-browser processing of the visitor's own
 // song, player view. Edits, grid settings and processed songs are kept in IndexedDB. No server API.
-import { createPlayer, AudioEngine, Synth, LANES, LANE_NAMES } from './player.js?v=3a5c78a4ca';
-import * as mc from './proc/modelcache.js?v=3a5c78a4ca';
-import { deviceInfo } from './proc/device.js?v=3a5c78a4ca';
-import { isolation } from './proc/isolation.js?v=3a5c78a4ca';
-import { gridFrom, midiBytes, asciiTab, musicxml } from './proc/export.js?v=3a5c78a4ca';
+import { createPlayer, AudioEngine, Synth, LANES, LANE_NAMES } from './player.js?v=7db2f20dc8';
+import * as mc from './proc/modelcache.js?v=7db2f20dc8';
+import { deviceInfo } from './proc/device.js?v=7db2f20dc8';
+import { isolation } from './proc/isolation.js?v=7db2f20dc8';
+import { gridFrom, midiBytes, asciiTab, musicxml } from './proc/export.js?v=7db2f20dc8';
 
 const $ = id => document.getElementById(id);
 const fmtDur = s => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
@@ -246,7 +246,8 @@ async function renderPicker() {
 }
 async function renderMine() {
   const songs = await savedSongs();
-  $('mine-block').hidden = !songs.length;
+  $('mine-block').hidden = !songs.length && !linkQueue.length;
+  renderQueue();
   $('mine').replaceChildren(...songs.map(s => songRow({
     href: `#song/${s.hash}`, title: s.title, groove: s.preview?.cells?.length ? grooveSVG(s.preview) : null,
     facts: [`${Math.round(s.bpm)} BPM`, fmtDur(s.duration), `processed ${new Date(s.created).toLocaleDateString()}`, s.mb ? `${s.mb.toFixed(0)} MB stored` : ''].filter(Boolean).join(' · '),
@@ -329,6 +330,9 @@ async function renderSongMenu() {
     if (href === location.hash) a.setAttribute('aria-current', 'page');
     a.addEventListener('click', () => { $('songmenu').open = false; autoplay = true; });
     li.append(a); return li;
+  }), ...linkQueue.filter(e => e.state !== 'done').map(e => {   // links still in the queue: not openable yet
+    const li = node('li'), s = node('span', null, { className: 'menu-item menu-queued' });
+    s.append(node('span', e.name.replace(/\.[^.]+$/, '')), node('small', e.msg)); li.append(s); return li;
   }));
 }
 $('shortcuts-item').addEventListener('click', () => { $('songmenu').open = false; player?.showShortcuts(); });
@@ -616,10 +620,10 @@ async function pick(file, { auto = false } = {}) {
     const buf = await new OfflineAudioContext(2, 1, 44100).decodeAudioData(bytes.slice(0));
     picked = { file, buf, hash: await hashP };
     if (await idb.get(`song:${picked.hash}`)) {   // transcribed before in this browser
-      if (auto) { location.hash = `#song/${picked.hash}`; return; }
+      if (auto) { location.hash = `#song/${picked.hash}`; return 'cached'; }
       $('pk-info').replaceChildren(`${fmtDur(buf.duration)} · you transcribed this song before: `, node('a', 'open it', { href: `#song/${picked.hash}` }), ', or transcribe it again.');
       $('go').disabled = false;
-      return;
+      return 'cached';
     }
     const min = buf.duration / 60, est = PER_MIN[backendGuess()] * min;
     $('pk-info').textContent = `${fmtDur(buf.duration)} · ${buf.numberOfChannels === 1 ? 'mono' : 'stereo'} · takes about ${fmtEst(est)} on this device's ${backendGuess() === 'webgpu' ? 'GPU' : 'CPU'}`;
@@ -631,9 +635,11 @@ async function pick(file, { auto = false } = {}) {
     if (warn.length) { $('pk-warn').textContent = warn.join(' '); $('pk-warn').hidden = false; }
     $('go').disabled = false;
     if (auto && !phoneLike()) process();
+    return 'ready';
   } catch (e) {
     picked = null;
     $('pk-info').textContent = `This file could not be read (${e.message || e}). Try MP3, WAV, FLAC, OGG or M4A.`;
+    return 'error';
   }
 }
 
@@ -650,13 +656,14 @@ const fmtEst = s => s < 90 ? `${Math.max(1, Math.round(s))} s` : `${Math.round(s
 function getWorker(backend) {
   if (worker && workerBackend === backend) return worker;
   worker?.terminate();
-  worker = new Worker(new URL('./proc/pipeline-worker.js?v=3a5c78a4ca', import.meta.url), { type: 'module' });
+  worker = new Worker(new URL('./proc/pipeline-worker.js?v=7db2f20dc8', import.meta.url), { type: 'module' });
   workerBackend = backend;
   return worker;
 }
 
-async function process() {
-  if (!picked) return;
+// returns 'done', 'cancelled' or { error }; open: go to the song when done (the link queue opens only its first)
+async function process({ open = true, onProgress = null } = {}) {
+  if (!picked) return { error: 'no file' };
   const { buf, file, hash } = picked;
   $('go').disabled = true; $('prog').hidden = false; $('pr-err').hidden = true; $('pr-retry').hidden = true;
   $('picked').classList.add('busy'); $('mchip').hidden = true; $('pr-cancel').hidden = false;
@@ -676,7 +683,7 @@ async function process() {
   const t0 = performance.now(), estTotal = PER_MIN[backendGuess()] * buf.duration / 60;
   const render = () => {
     const done = Object.entries(WEIGHT).reduce((x, [k, w]) => x + w * frac[k], 0);
-    $('pr-bar').value = done;
+    $('pr-bar').value = done; onProgress?.(done);
     $('pr-pct').textContent = `${Math.floor(100 * done)}%`;
     const el = (performance.now() - t0) / 1000;
     // remaining time: from the measured rate once there is some progress, from the rough estimate before that
@@ -733,7 +740,7 @@ async function process() {
                 memPattern: q.has('mempattern') ? q.get('mempattern') !== '0' : undefined } }, [left.buffer, right.buffer]);
     });
     clearInterval(tick);
-    if (runId !== runs) return;   // cancelled
+    if (runId !== runs) return 'cancelled';
     // end the worker: frees its WASM heap, the ORT sessions and the GPU device with all its buffers
     // (several GB on WebGPU) instead of holding them while the player is open. Costs ~1 s on the next song.
     if (q.get('keepworker') === null) { worker?.terminate(); worker = null; }
@@ -757,14 +764,16 @@ async function process() {
     // keep it in this browser: the original file, and the stems as 16-bit PCM (about 21 MB per stem-minute)
     const drums16 = toInt16(r.drums), back16 = toInt16(r.no_drums);
     meta.mb = (drums16.byteLength + back16.byteLength + file.size) / 1e6;
-    saveSong(meta, { mix: await file.arrayBuffer(), type: file.type, drums: drums16, no_drums: back16 });
+    const saved = saveSong(meta, { mix: await file.arrayBuffer(), type: file.type, drums: drums16, no_drums: back16 });
+    await saved;
     finishRun();
     showModelStatus();
-    location.hash = `#song/${hash}`;
+    if (open) location.hash = `#song/${hash}`;
+    return 'done';
   } catch (e) {
     clearInterval(tick);
     console.error(e);
-    if (runId !== runs) return;   // cancelled
+    if (runId !== runs) return 'cancelled';
     if (active) items[active].className = 'failed';
     $('pr-step').textContent = 'Something went wrong:';
     $('pr-err').textContent = String(e.message || e).split('\n')[0];
@@ -772,6 +781,7 @@ async function process() {
     finishRun();
     $('pr-retry').hidden = want === 'wasm';
     worker?.terminate(); worker = null;
+    return { error: String(e.message || e).split('\n')[0] };
   }
 }
 $('pr-retry').addEventListener('click', () => { $('backend').value = 'wasm'; renderInfo(); process(); });
@@ -782,7 +792,7 @@ function finishRun() {
 }
 // Cancel: end the worker (and with it the run); the file stays picked
 const cancelRun = () => {
-  runs++;
+  runs++; stopQueue();
   worker?.terminate(); worker = null;
   $('prog').hidden = true;
   finishRun();
@@ -800,7 +810,7 @@ for (const ev of ['dragleave', 'drop']) drop.addEventListener(ev, () => drop.cla
 function loadFile(file) {
   if (!file) return;
   player?.engine.pause();
-  if ($('picked').classList.contains('busy')) cancelRun();
+  if ($('picked').classList.contains('busy') || queueBusy()) cancelRun();
   if (document.body.dataset.view !== 'home') location.hash = '#own';
   else $('own').scrollIntoView({ block: 'start' });
   pick(file, { auto: true });
@@ -864,13 +874,17 @@ async function fetchLink(url, onProgress, signal) {
     if (total && got > total * 1.05 + 1e6) { reader.cancel(); throw new LinkError('stream'); }
   }
   if (!got && looksLikePage(type, new Uint8Array())) throw new LinkError('page');
-  return new Blob(parts, { type: type.split(';')[0] });
+  const blob = new Blob(parts, { type: type.split(';')[0] });
+  const cd = r.headers.get('content-disposition') || '', fn = /filename\*=(?:UTF-8'')?([^;]+)|filename="?([^";]+)"?/i.exec(cd);
+  if (fn) { try { blob.fileName = decodeURIComponent((fn[1] || fn[2]).trim()); } catch (e) { blob.fileName = (fn[1] || fn[2]).trim(); } }
+  return blob;
 }
 let linkAbort = null;
 async function loadUrl(u, { auto = false } = {}) {
   $('url-msg').textContent = '';
   let url;
   try { url = new URL(u); if (!/^https?:$/.test(url.protocol)) throw new Error(); } catch (e) { $('url-msg').textContent = 'That is not a web address (it should start with https://).'; return; }
+  if (linkQueue.some(x => ['waiting', 'downloading', 'separating'].includes(x.state))) cancelRun();
   linkAbort?.abort(); const ac = linkAbort = new AbortController();
   $('url-go').disabled = true; $('url-msg').textContent = 'Loading…';
   try {
@@ -889,7 +903,85 @@ async function loadUrl(u, { auto = false } = {}) {
     $('url-msg').textContent = e.status ? `The server answered ${e.status}: ${URL_MSG.fail}` : URL_MSG[e.kind] || URL_MSG.fail;
   } finally { if (linkAbort === ac) { $('url-go').disabled = false; linkAbort = null; } }
 }
-$('urlform').addEventListener('submit', e => { e.preventDefault(); if ($('url').value.trim()) loadUrl($('url').value.trim()); });
+// ---- several links: a queue, processed one after another (the worker ends between songs, as for one); the first
+// song done opens in the player, the rest keep going and appear in the song lists. A failed link doesn't stop it.
+const splitLinks = s => String(s || '').split(/[\s,]+/).map(x => x.trim()).filter(Boolean);
+const linkName = u => { try { return decodeURIComponent(new URL(u).pathname.split('/').pop() || '') || 'song'; } catch (e) { return u; } };
+const linkQueue = [];   // { url, file, name, state: waiting | downloading | separating | done | error | cancelled, msg, hash }
+let queueId = 0, queueAbort = null;
+const queueBusy = () => linkQueue.some(e => e.state === 'downloading' || e.state === 'separating');
+function stopQueue() {
+  queueId++; queueAbort?.abort();
+  let changed = false;
+  for (const e of linkQueue) if (!['done', 'error'].includes(e.state)) { e.state = 'cancelled'; e.msg = 'Cancelled'; changed = true; }
+  if (changed) renderQueue();
+}
+function renderQueue() {
+  const ol = $('linkq'); if (!ol) return;
+  ol.hidden = !linkQueue.length;
+  if (linkQueue.length) $('mine-block').hidden = false;
+  ol.replaceChildren(...linkQueue.map(e => {
+    const li = node('li'); li.dataset.state = e.state;
+    const name = e.state === 'done' ? node('a', e.name.replace(/\.[^.]+$/, ''), { href: `#song/${e.hash}`, className: 'lq-name' }) : node('span', e.name.replace(/\.[^.]+$/, ''), { className: 'lq-name' });
+    name.title = e.url;
+    li.append(name, node('span', e.msg, { className: 'lq-state' })); return li;
+  }));
+  if (player && document.body.dataset.view !== 'home') renderSongMenu();
+}
+async function loadQueue(urls) {
+  stopQueue();
+  const my = ++queueId, ac = queueAbort = new AbortController();
+  linkQueue.splice(0, linkQueue.length, ...urls.map(url => ({ url, name: linkName(url), state: 'waiting', msg: 'Waiting', hash: null })));
+  renderMine();
+  $('url-msg').textContent = `${urls.length} links: they are processed one after another, under Your songs on this device.`;
+  let opened = false;
+  for (const e of linkQueue) {
+    if (my !== queueId) return;
+    let last = 0;
+    const set = (state, msg, force = true) => {
+      if (!force && performance.now() - last < 250) return;
+      last = performance.now(); e.state = state; e.msg = msg; renderQueue();
+    };
+    let url;
+    try { url = new URL(e.url); if (!/^https?:$/.test(url.protocol)) throw new Error(); } catch (err) { set('error', 'Not a web address (it should start with https://).'); continue; }
+    set('downloading', 'Downloading…');
+    let blob;
+    try { blob = await fetchLink(url, got => set('downloading', `Downloading ${mb(got)} MB`, false), ac.signal); }
+    catch (err) {
+      if (my !== queueId) return;
+      set('error', err.status ? `The server answered ${err.status}.` : URL_MSG[err.kind] || URL_MSG.fail); continue;
+    }
+    if (my !== queueId) return;
+    if (blob.fileName) e.name = blob.fileName;
+    set('separating', 'Reading the file…');
+    const how = await pick(new File([blob], e.name, { type: blob.type }));
+    if (my !== queueId) return;
+    if (how === 'error') { set('error', 'Not an audio file this browser can read.'); continue; }
+    if (how === 'ready') {
+      set('separating', 'Separating…');
+      const r = await process({ open: false, onProgress: f => set('separating', `Separating… ${Math.floor(100 * f)}%`, false) });
+      if (r === 'cancelled' || my !== queueId) return;
+      if (r?.error) { set('error', r.error); continue; }
+    }
+    e.hash = picked.hash; set('done', how === 'cached' ? 'Done (processed before)' : 'Done');
+    await renderMine();
+    if (!opened) { opened = true; location.hash = `#song/${e.hash}`; }
+  }
+  if (my === queueId) $('url-msg').textContent = '';
+}
+// several links only when every piece looks like one ("not a link" is one bad address, not three)
+const submitLinks = v => { const urls = splitLinks(v); if (urls.length > 1 && urls.every(u => /^https?:\/\//i.test(u))) loadQueue(urls); else if (v.trim()) loadUrl(v.trim()); };
+$('urlform').addEventListener('submit', e => { e.preventDefault(); submitLinks($('url').value); });
+// the field: one row, growing to one row per link (up to 8); Enter submits, Shift+Enter starts a new line
+const growUrl = () => { const t = $('url'); t.rows = Math.min(8, Math.max(1, t.value.split('\n').length)); };
+$('url').addEventListener('input', growUrl);
+$('url').addEventListener('paste', e => {
+  const urls = splitLinks(e.clipboardData?.getData('text'));
+  if (urls.length < 2) return;
+  e.preventDefault();
+  const t = $('url'); t.value = (t.value.trim() ? t.value.trim() + '\n' : '') + urls.join('\n'); growUrl();
+});
+$('url').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('urlform').requestSubmit(); } });
 
 async function route() {
   if (player) { player.destroy(); player = null; }
@@ -903,5 +995,7 @@ async function route() {
 window.addEventListener('hashchange', route);
 route();
 initOwn().then(() => {
-  if (q.get('url')) { $('url').value = q.get('url'); loadUrl(q.get('url'), { auto: true }); }
+  const urls = [...q.getAll('url').flatMap(splitLinks), ...splitLinks(q.get('urls'))];
+  if (urls.length) { $('url').value = urls.join('\n'); growUrl(); }
+  if (urls.length > 1) loadQueue(urls); else if (urls.length) loadUrl(urls[0], { auto: true });
 });

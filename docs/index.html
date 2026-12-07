@@ -20,10 +20,10 @@
 <meta name="twitter:title" content="DrumExtract – pull the drums out of any song">
 <meta name="twitter:description" content="See every hit on a bar grid and flip between the real drums and the transcription. Runs in your browser.">
 <meta name="twitter:image" content="https://corneliusroemer-agent.github.io/drumextract/img/og.png">
-<script src="coi-config.js?v=3a5c78a4ca"></script>
+<script src="coi-config.js?v=7db2f20dc8"></script>
 <script src="coi-serviceworker.js"></script>
-<link rel="stylesheet" href="app.css?v=3a5c78a4ca">
-<link rel="stylesheet" href="site.css?v=3a5c78a4ca">
+<link rel="stylesheet" href="app.css?v=7db2f20dc8">
+<link rel="stylesheet" href="site.css?v=7db2f20dc8">
 <header class="top">
   <a class="brand" href="./">
     <svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><g fill="#0d9488"><rect x="3" y="5" width="5" height="5" rx="1.2"/><rect x="10" y="5" width="5" height="5" rx="1.2"/><rect x="17" y="5" width="5" height="5" rx="1.2"/><rect x="24" y="5" width="5" height="5" rx="1.2"/></g><g fill="#2563eb"><rect x="10" y="13.5" width="5" height="5" rx="1.2"/><rect x="24" y="13.5" width="5" height="5" rx="1.2"/></g><g fill="#c2410c"><rect x="3" y="22" width="5" height="5" rx="1.2"/><rect x="17" y="22" width="5" height="5" rx="1.2"/></g></svg>
@@ -63,6 +63,7 @@
       <ul id="demos" class="songlist"></ul>
       <div id="mine-block" hidden>
         <h3 class="minehead">Your songs on this device</h3>
+        <ol id="linkq" class="linkq" aria-label="Links being loaded" hidden></ol>
         <ul id="mine" class="songlist mine"></ul>
       </div>
     </section>
@@ -78,9 +79,9 @@
         <p class="drop-note">MP3, WAV, FLAC, OGG or M4A</p>
       </div>
       <form id="urlform" class="urlform">
-        <label for="url">Or paste a link to an MP3 file</label>
-        <div class="urlrow"><input id="url" type="url" inputmode="url" placeholder="https://…/song.mp3" aria-describedby="url-help" autocomplete="off"><button type="submit" id="url-go">Load</button></div>
-        <p class="urlhelp" id="url-help">A direct link to the audio file: MP3, or WAV, FLAC, M4A.</p>
+        <label for="url">Or paste a link to an MP3 file (or several)</label>
+        <div class="urlrow"><textarea id="url" rows="1" inputmode="url" placeholder="https://…/song.mp3" aria-describedby="url-help" autocomplete="off" spellcheck="false"></textarea><button type="submit" id="url-go">Load</button></div>
+        <p class="urlhelp" id="url-help">A direct link to the audio file: MP3, or WAV, FLAC, M4A. Several links (one per line, or separated by spaces or commas) are processed one after another.</p>
         <p id="url-msg" class="warn" role="status"></p>
       </form>
       <p id="phone-note" class="phone-note" hidden>On a phone your own song is slow and needs a lot of memory; a desktop browser works best. The demos above play anywhere.</p>
@@ -172,5 +173,5 @@
   </ul>
 </footer>
 <div id="dropveil" class="dropveil" hidden><p>Drop to load this song</p></div>
-<script type="module" src="site.js?v=3a5c78a4ca"></script>
+<script type="module" src="site.js?v=7db2f20dc8"></script>
 </html>
