@@ -17,7 +17,7 @@ export async function deviceInfo() {
       if (a) {
         webgpu = true;
         const info = a.info || {};
-        adapter = { vendor: info.vendor || "", architecture: info.architecture || "", maxBufferSize: a.limits.maxBufferSize, maxStorageBufferBindingSize: a.limits.maxStorageBufferBindingSize, fallback: !!(info.isFallbackAdapter || a.isFallbackAdapter) };
+        adapter = { vendor: info.vendor || "", architecture: info.architecture || "", description: info.description || "", device: info.device || "", maxBufferSize: a.limits.maxBufferSize, maxStorageBufferBindingSize: a.limits.maxStorageBufferBindingSize, fallback: !!(info.isFallbackAdapter || a.isFallbackAdapter) };
         if (adapter.fallback) webgpu = false; // software adapter: slower than WASM
       }
     } catch { /* blocked or no adapter */ }

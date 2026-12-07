@@ -6,7 +6,7 @@
 Serve docs/ with a plain static server first (no special headers, as on GitHub Pages).
 Uploads AUDIO through the file picker, waits for the player, checks playback and the A/B flip,
 saves screenshots + hits + timings, and with --ref scores the hits against a reference hit list
-with 01-eval-harness/evaluate.py (reference = --ref, window 50 ms).
+with eval/evaluate.py (reference = --ref, window 50 ms).
 """
 import argparse, json, sys, time
 from pathlib import Path
