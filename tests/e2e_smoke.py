@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parent.parent
 LIBS = str(ROOT / "data/player/syslibs/usr/lib/x86_64-linux-gnu")
 jobs = json.load(urllib.request.urlopen(BASE + "/api/jobs"))
 JOB = sys.argv[2] if len(sys.argv) > 2 else next(j["id"] for j in jobs if j["status"] == "done")
-shots = ROOT / "screenshots"
+shots = ROOT / "tmp/screenshots"
 ok = True
 
 def check(name, cond, info=""):

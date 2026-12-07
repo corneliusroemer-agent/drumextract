@@ -80,14 +80,8 @@ def run(job, progress) -> None:
 
     t = time.time()
     _scaled(progress, "transcribe")(0)
-    try:
-        hits = transcribe(drums)
-        transcriber = "ADTOF Frame_RNN (PyTorch port)"
-    except Exception:  # noqa: BLE001 - fall back to the v0.2 heuristic
-        log.exception("ADTOF failed, falling back to v0.2 classifier")
-        from .legacy import analyze
-        hits = analyze(drums)[0]
-        transcriber = "v0.2 spectral heuristic (fallback)"
+    hits = transcribe(drums)
+    transcriber = "ADTOF Frame_RNN (PyTorch port)"
     job.write("hits_auto.json", [h.to_json() for h in hits])
     job.write("hits.json", [h.to_json() for h in hits])
     timings["transcribe"] = round(time.time() - t, 2)

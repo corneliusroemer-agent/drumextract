@@ -34,11 +34,11 @@ On this box the server runs in tmux: `tmux attach -t main`, window `drumextract-
 ./setup.sh --browser                                   # once: headless Chromium + libs
 .venv/bin/python tests/e2e_smoke.py                    # against the running server, first finished job
 .venv/bin/python tests/e2e_upload.py                   # uploads a 20 s excerpt through the UI, then deletes it
-.venv/bin/python eval/run_app_transcriber.py --model adtof --input demucs_drums --out data/evalpreds/x
-.venv/bin/python investigation/2026-12-06-drumextract/01-eval-harness/evaluate.py --preds data/evalpreds/x
+.venv/bin/python eval/run_app_transcriber.py --input demucs_drums --out data/evalpreds/x
+.venv/bin/python eval/evaluate.py --preds data/evalpreds/x
 ```
 
-The evaluation data (MDB Drums, ENST-Drums) is non-commercial and lives in `data/eval/` (not in git). `investigation/2026-12-06-drumextract/01-eval-harness.md` explains how to rebuild it. Results: [REPORT.md](REPORT.md).
+The evaluation data (MDB Drums, ENST-Drums) is non-commercial and lives in `data/eval/` (not in git). Results: [REPORT.md](REPORT.md).
 
 ## Layout
 
@@ -49,15 +49,12 @@ The evaluation data (MDB Drums, ENST-Drums) is non-commercial and lives in `data
 | `drumextract/pipeline.py` | decode → Demucs → ADTOF → beat_this → Opus encode |
 | `drumextract/audio.py` | ffmpeg decode, Demucs subprocess with progress |
 | `drumextract/transcribe.py` | ADTOF Frame_RNN (PyTorch port) → `Hit(time, lane, velocity)` |
-| `drumextract/legacy.py` | the v0.2 classifier (fallback and baseline) |
 | `drumextract/grid.py`, `export.py` | tempo map, grid overrides, quantization, MIDI/tab/MusicXML |
 | `drumextract/static/` | `index.html`, `app.js` (shell), `player.js` (AudioEngine, Synth, Score, Waveform) |
-| `investigation/2026-12-06-drumextract/` | research reports, starting at `00-synthesis.md` |
-| `v02-original/` | the Streamlit prototype this replaces |
 
 ## Licence
 
-The code is MIT-licensed (see `LICENSE`). Model weights, demo music and `v02-original/` are excluded and carry their own terms, listed below and in `NOTICE`.
+The code is MIT-licensed (see `LICENSE`). Model weights and demo music are excluded and carry their own terms, listed below and in `NOTICE`.
 
 ## Licences of models
 

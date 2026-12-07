@@ -34,7 +34,7 @@ with sync_playwright() as pw:
         st = pg.text_content("#p-stage") or ""
         seen.add(st.split(" –")[0])
         if not shot and "separate" in st and not st.endswith("0%"):
-            pg.screenshot(path=str(ROOT / "screenshots/00-progress.png")); shot = True
+            pg.screenshot(path=str(ROOT / "tmp/e2e-progress.png")); shot = True
         if not pg.is_hidden("#p-error"):
             break
         time.sleep(1)

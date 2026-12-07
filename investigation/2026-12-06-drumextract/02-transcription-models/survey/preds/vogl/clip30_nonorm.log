@@ -1,2 +1,0 @@
-{"model": "CRNN_8", "load_s": 0.08, "infer_s": 162.44, "total_s": 162.9, "peak_rss_mb": 296, "counts": {"BD": 0, "SD": 0, "HH": 50, "TT": 0, "CY": 1}, "dropped": {}}
-{"model": "CRNN_3", "load_s": 0.13, "infer_s": 78.58, "total_s": 79.09, "peak_rss_mb": 203, "counts": {"BD": 0, "SD": 27, "HH": 59, "TT": 0, "CY": 0}, "dropped": {}}

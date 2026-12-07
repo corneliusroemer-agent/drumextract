@@ -15,7 +15,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / "investigation/2026-12-06-drumextract/01-eval-harness"))
+sys.path.insert(0, str(ROOT / "eval"))
 from evaluate import evaluate  # noqa: E402
 
 from drumextract import transcribe as T  # noqa: E402

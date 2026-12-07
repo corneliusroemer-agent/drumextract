@@ -1,6 +1,6 @@
 // htdemucs two-stem (drums / no_drums) separation with onnxruntime-web. Worker-friendly, no DOM.
 // Equals `python -m demucs -n htdemucs --two-stems drums --shifts 0 --overlap 0.25` (float output,
-// before the CLI's 16-bit writer). Graph contract and parity: investigation 08-browser-demucs.
+// before the CLI's 16-bit writer).
 // no_drums = bass + other + vocals (as demucs/separate.py writes it), not mix - drums.
 import { SEG, NBINS, NFRAMES, specCaC, ispecCaC, trackStats, plan, WEIGHT, readSegment } from './demucs-dsp.js';
 

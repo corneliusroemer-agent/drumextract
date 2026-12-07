@@ -1,2 +1,0 @@
-{"model": "dettato-drums", "info": {"router": 0.9997916221618652, "model": "orchestral"}, "load_s": 1.11, "infer_s": 27.09, "total_s": 32.1, "peak_rss_mb": 476, "counts": {"BD": 40, "SD": 2, "HH": 45, "TT": 0, "CY": 0}, "dropped": {"39": 2}}
-{"wall_s_process": 32.92, "rc": 0}

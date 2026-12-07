@@ -2,7 +2,7 @@
 
 ## What the app does
 
-DrumExtract is a FastAPI server with a plain HTML/JS frontend: no build step, no CDN. It replaces the v0.2 Streamlit prototype. It listens on 127.0.0.1:8765 and starts with `./run.sh` after a one-time `./setup.sh` (see [README.md](README.md)).
+DrumExtract is a FastAPI server with a plain HTML/JS frontend: no build step, no CDN. It replaces an earlier Streamlit prototype (v0.2), which is the accuracy baseline below. It listens on 127.0.0.1:8765 and starts with `./run.sh` after a one-time `./setup.sh` (see [README.md](README.md)).
 
 - **Jobs.**
   - Uploads become background jobs, stored under `jobs/<id>/`, and a single worker runs them one at a time.
@@ -19,7 +19,6 @@ DrumExtract is a FastAPI server with a plain HTML/JS frontend: no build step, no
   - Lanes are BD, SD, HH, TT (toms) and CY (crash/ride).
   - Velocity is the lane-band level at the onset relative to the track.
   - The stem is peak-normalised before inference, and the SD and TT thresholds are tuned for Demucs stems (below).
-  - The v0.2 classifier is kept as a fallback.
 - **Grid.**
   - beat_this `final0` finds beats and downbeats on the full mix. They become a piecewise-linear tempo map, so bar 1 is placed automatically and the grid follows tempo drift.
   - Manual overrides: fixed BPM plus the time of bar 1, tempo ×½/×2, beats per bar, bar lines ±1 beat, nudge, and cells of 1/8–1/32 including triplets.
@@ -41,11 +40,11 @@ The 2:53 run shared the CPU with evaluation runs, so it is slower than the box n
 
 ## Evaluation: old vs new
 
-Onset F-measure per lane, with mir_eval (±50 ms) and micro-averaging (TP/FP/FN summed over tracks), using the harness in `investigation/2026-12-06-drumextract/01-eval-harness/evaluate.py`.
+Onset F-measure per lane, with mir_eval (±50 ms) and micro-averaging (TP/FP/FN summed over tracks), using the harness in `eval/evaluate.py`.
 
 - **Data:** 23 MDB Drums songs (real recordings) and 64 ENST-Drums sequences (drums plus accompaniment, summed). Both have full mixes and five-lane annotations, and both are non-commercial licensed, so they were used for local evaluation only.
 - **Input:** the htdemucs drum stem of each mix, as in the app. The stems were made on the user's Mac with the same model and settings (topic 07).
-- **Transcribers:** "new" is `drumextract/transcribe.py` as shipped; "old" is the v0.2 classifier (`drumextract/legacy.py`, unchanged). v0.2 has no tom or cymbal output.
+- **Transcribers:** "new" is `drumextract/transcribe.py` as shipped; "old" is the v0.2 prototype's spectral classifier. v0.2 has no tom or cymbal output.
 
 | Set | Transcriber | BD | SD | HH | TT | CY | Macro BD/SD/HH |
 |---|---|---|---|---|---|---|---|
@@ -79,7 +78,7 @@ The chosen values were picked from curves that include the data they are reporte
 
 Not measured: grid and downbeat accuracy of beat_this against v0.2's librosa grid (no annotated data was run; one smoke-test clip only), separation quality (SDR), and accuracy on music outside rock, pop and jazz drum kits.
 
-How these were produced is in the [investigation synthesis](investigation/2026-12-06-drumextract/00-synthesis.md), which links the reports of each topic (data, models, beats, separation, player, Mac offload).
+The figures can be reproduced with `eval/run_app_transcriber.py` and `eval/evaluate.py` (see README).
 
 ## Tests
 
@@ -100,7 +99,6 @@ How these were produced is in the [investigation synthesis](investigation/2026-1
 - follow-scroll keeps the current row visible;
 - no page errors.
 
-Screenshots are in `screenshots/`.
 
 ## Known limitations
 

@@ -7,7 +7,7 @@ from playwright.sync_api import sync_playwright
 ROOT = Path(__file__).resolve().parent.parent
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8766/"
 LIBS = str(ROOT / "data/player/syslibs/usr/lib/x86_64-linux-gnu")
-shots = ROOT / "screenshots"
+shots = ROOT / "tmp/screenshots"
 ok = True
 
 def check(name, cond, info=""):

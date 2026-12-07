@@ -12,7 +12,7 @@ import argparse, json, sys, time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "investigation/2026-12-06-drumextract/01-eval-harness"))
+sys.path.insert(0, str(ROOT / "eval"))
 from playwright.sync_api import sync_playwright  # noqa: E402
 
 LANES = ("BD", "SD", "HH", "TT", "CY")

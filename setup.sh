@@ -19,7 +19,7 @@ from beat_this.inference import File2Beats; File2Beats(checkpoint_path='final0',
 from drumextract.transcribe import _load; _load(); print('models ready')"
 if [ "${1:-}" = "--browser" ]; then
   .venv/bin/playwright install chromium
-  # Debian 13 without root: unpack the shared libraries headless Chromium needs (see investigation 05)
+  # Debian 13 without root: unpack the shared libraries headless Chromium needs
   mkdir -p data/player/syslibs/debs && cd data/player/syslibs/debs
   apt-get download libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libatspi2.0-0t64 libnspr4 libnss3 libxdamage1 libxkbcommon0
   for d in *.deb; do dpkg-deb -x "$d" ..; done
