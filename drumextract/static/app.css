@@ -321,7 +321,6 @@ pre { white-space: pre-wrap; background: #fff4f4; padding: 8px; }
 .dx-ntkeyname { font: 600 10.5px var(--font); fill: var(--ink-2); text-anchor: middle; }
 .dx-nrow { cursor: pointer; }
 .dx-ntzone { fill: transparent; }
-@media (hover: hover) { .dx-nrow:hover .dx-ntzone { fill: rgba(29, 78, 216, .025); } }
 .dx-ntstaff { stroke: #8e99a8; stroke-width: 1; fill: none; }
 .dx-ntbar { stroke: var(--ink-2); stroke-width: 1.2; fill: none; }
 .dx-ntclef, .dx-ntfinal, .dx-ntbeam, .dx-ntflag, .dx-ntdot { fill: var(--ink); }

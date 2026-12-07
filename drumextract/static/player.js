@@ -640,6 +640,10 @@ export class Score {
     const subs = this.cells.reduce((m, c) => Math.max(m, c.sub + 1), 1);
     const full = bars.find(cs => this.cells[cs[0]].beat === 0 && this.cells[cs[0]].sub === 0);
     this.bar1 = full ? this.cells[full[0]].bar : this.cells[0].bar;
+    if (!this.container.clientWidth) {   // hidden (the notation view shows): bar numbers and hit assignment only, drawn when shown
+      this.W = 0; this.barNums = bars.map(cs => this.cells[cs[0]].bar); this._assign();
+      this.renderMs = performance.now() - t0; this.onRendered?.(); return;
+    }
     const counts = new Map();
     for (const cs of bars.slice(1, -1)) counts.set(cs.length, (counts.get(cs.length) || 0) + 1);
     const nominal = counts.size ? [...counts].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0][0] : 4 * subs;
@@ -929,6 +933,7 @@ export class Score {
   }
   _drawRowHits(r) {
     const row = this.rows[r];
+    if (!row) return;   // not drawn (hidden)
     row.hitsG.replaceChildren();
     for (const ci of row.idx) {
       const m = this.cellMap.get(ci);

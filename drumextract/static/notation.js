@@ -186,7 +186,7 @@ export class Notation {
     const t0 = performance.now();
     while (this._queue.length && performance.now() - t0 < budget) this.fillRow(this._queue.shift());
     this.pending = this._queue.length;
-    if (this._queue.length) this._pumpT = setTimeout(() => this._pump(), 0);
+    if (this._queue.length) this._pumpT = setTimeout(() => this._pump(), 16);   // one slice per frame: style and layout stay small too
     else this.container.dataset.drawn = '1';
   }
   // (re)draw the music of one system; called again for an edited system
