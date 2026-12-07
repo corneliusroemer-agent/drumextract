@@ -176,3 +176,9 @@ pre { white-space: pre-wrap; background: #fff4f4; padding: 8px; }
   .dx-mixer { padding: 8px 14px 12px; }
   .dx-mrow { grid-template-columns: minmax(0, auto) 30px minmax(60px, 1fr) 44px; }
 }
+.dx-volbox { position: relative; display: inline-flex; align-items: center; gap: 4px; }
+.dx-volbtn { width: 34px; padding: 0; border-color: transparent; background: none; box-shadow: none; color: var(--ink-2); }
+.dx-volbtn:hover { background: var(--tint); border-color: transparent; }
+.dx-volbtn svg { width: 18px; height: 18px; }
+.dx-volpop { display: inline-flex; align-items: center; }
+.dx-master { width: 84px; margin: 0; }

@@ -15,7 +15,8 @@
 export const LANES = ['CY', 'HH', 'TT', 'SD', 'BD'];   // display order, top to bottom
 export const LANE_NAMES = { CY: 'Cymbal', HH: 'Hi-hat', TT: 'Toms', SD: 'Snare', BD: 'Kick' };
 export const dbToGain = db => (db <= -60 ? 0 : Math.pow(10, db / 20));
-const START_DELAY = 0.03;  // s; lets every source of a (re)start be scheduled for the same render quantum
+const START_DELAY = 0.03;
+const MASTER_DB_DEFAULT = -6, MASTER_DB_KEY = 'drumextract-master-db';  // s; lets every source of a (re)start be scheduled for the same render quantum
 
 function lowerBound(arr, x, key = v => v) {
   let lo = 0, hi = arr.length;
@@ -45,8 +46,13 @@ async function fetchWithProgress(url, onBytes) {
 export class AudioEngine {
   constructor({ ctx, sampleRate } = {}) {
     this.ctx = ctx || new AudioContext(sampleRate ? { latencyHint: 'interactive', sampleRate } : { latencyHint: 'interactive' });
+    // signal chain: tracks -> master (sum) -> volume (user's master volume) -> limiter -> speakers.
+    // Stems, backing, original and synth can add up past 0 dBFS; the limiter catches that instead of clipping.
     this.master = new GainNode(this.ctx);
-    this.master.connect(this.ctx.destination);
+    this.volume = new GainNode(this.ctx, { gain: dbToGain(MASTER_DB_DEFAULT) });
+    this.volumeDb = MASTER_DB_DEFAULT;
+    this.limiter = new DynamicsCompressorNode(this.ctx, { threshold: -3, knee: 0, ratio: 20, attack: 0.001, release: 0.1 });
+    this.master.connect(this.volume).connect(this.limiter).connect(this.ctx.destination);
     this.tracks = new Map();     // id -> {id, gain, buffer, srcs, db, muted, loading}
     this.duration = 0;
     this.rate = 1;
@@ -120,6 +126,11 @@ export class AudioEngine {
       })();
       return t.loading;
     }));
+  }
+  setMasterVolume(db) {
+    this.volumeDb = clamp(db, -60, 6);
+    this.volume.gain.setTargetAtTime(dbToGain(this.volumeDb), this.ctx.currentTime, 0.01);
+    this._emit('volume', this.volumeDb);
   }
   setVolume(id, db) { const t = this.tracks.get(id); t.db = db; this._applyGain(t); this._emit('mix', id); }
   setMute(id, muted) { const t = this.tracks.get(id); t.muted = muted; this._applyGain(t); this._emit('mix', id); }
@@ -793,6 +804,32 @@ export async function createPlayer(root, opts) {
   const tracks = opts.tracks || TRACKS;
   let hits = opts.hits.slice();
   const status = h('span', { class: 'dx-status' });
+  // master volume, remembered in localStorage. On the compact (phone) layout the slider is a popover over the icon.
+  const savedDb = (() => { try { const v = localStorage.getItem(MASTER_DB_KEY); return v === null ? null : Number(v); } catch (e) { return null; } })();
+  if (Number.isFinite(savedDb)) engine.setMasterVolume(savedDb);
+  const masterVol = h('input', { type: 'range', class: 'dx-master', min: -40, max: 6, step: 1, value: engine.volumeDb, 'aria-label': 'Master volume' });
+  const volBtn = h('button', { type: 'button', class: 'dx-volbtn', title: 'Volume', 'aria-label': 'Volume' });
+  const volPop = h('span', { class: 'dx-volpop' }, masterVol);
+  const volBox = h('span', { class: 'dx-volbox' }, volBtn, volPop);
+  let volMuted = false;
+  const volIcon = () => {
+    const off = volMuted || engine.volumeDb <= -40, waves = off ? '<path d="M14 7.5l4 5m0-5l-4 5"/>' : engine.volumeDb > -12 ? '<path d="M13.5 7.5a3.5 3.5 0 0 1 0 5M15.5 5a7 7 0 0 1 0 10"/>' : '<path d="M13.5 7.5a3.5 3.5 0 0 1 0 5"/>';
+    volBtn.innerHTML = `<svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 7.5h3l4-3.5v12l-4-3.5h-3z" fill="currentColor"/>${waves}</svg>`;
+    volBtn.title = `Volume ${volMuted ? 'muted' : `${engine.volumeDb} dB`}`;
+  };
+  const applyVol = () => { engine.setMasterVolume(volMuted ? -60 : Number(masterVol.value)); if (!volMuted) engine.volumeDb = Number(masterVol.value); volIcon(); };
+  masterVol.addEventListener('input', () => {
+    volMuted = false; applyVol();
+    try { localStorage.setItem(MASTER_DB_KEY, masterVol.value); } catch (e) { /* private mode */ }
+  });
+  volBtn.addEventListener('click', e => {
+    e.stopPropagation();
+    if (getComputedStyle(volPop).position === 'absolute') volBox.classList.toggle('open');   // compact: show/hide the slider
+    else { volMuted = !volMuted; applyVol(); }                                             // desktop: mute toggle
+  });
+  const closeVol = e => { if (!volBox.contains(e.target)) volBox.classList.remove('open'); };
+  document.addEventListener('pointerdown', closeVol);
+  volIcon();
   const posLabel = h('span', { class: 'dx-pos' }, '0:00.0');
   const playBtn = h('button', { type: 'button', class: 'dx-play', 'aria-label': 'Play', title: 'Play (Space)', onclick: () => engine.toggle() });
   playBtn.innerHTML = ICON_PLAY;
@@ -828,7 +865,7 @@ export async function createPlayer(root, opts) {
   const mixer = h('div', { class: 'dx-mixer' });
   const scoreBox = h('div', { class: 'dx-scorebox' });
   const transport = h('div', { class: 'dx-transport' }, playBtn, posLabel, seekBar,
-    h('span', { class: 'dx-opts' }, h('label', { class: 'dx-speedbox' }, h('span', { class: 'dx-speedlbl' }, 'Speed'), speed, speedVal), loopBtn, follow, status));
+    h('span', { class: 'dx-opts' }, h('label', { class: 'dx-speedbox' }, h('span', { class: 'dx-speedlbl' }, 'Speed'), speed, speedVal), loopBtn, follow, volBox, status));
   const abBox = h('div', { class: 'dx-abbox' });
   root.append(transport, h('div', { class: 'dx-listen' }, abBox, mixer), ...(opts.beforeScore ? [opts.beforeScore] : []), scoreBox);
 
@@ -1007,11 +1044,11 @@ export async function createPlayer(root, opts) {
   document.addEventListener('keydown', onKey);
 
   return {
-    engine, synth, score, waveform, loadMs, setXfade, flipAB, setCompare, setSpeed, get speed() { return wantRate; }, get xfade() { return xfPos; }, xfGain: xf, get drumsDb() { return drumsDb; },
+    engine, synth, score, waveform, loadMs, get masterDb() { return engine.volumeDb; }, setXfade, flipAB, setCompare, setSpeed, get speed() { return wantRate; }, get xfade() { return xfPos; }, xfGain: xf, get drumsDb() { return drumsDb; },
     get hits() { return hits; },
     setGrid(cells) { score.setGrid(cells); score.setHits(hits); if (loopRange) { loopRange = score.loopRange(); applyLoop(); } },   // settings change: audio untouched
     setLoop(on) { setLoopOn(on); }, setLoopBars(bars) { score.setLoopBars(bars, true); }, get loop() { return engine.loop; },
     setHits(hs) { hits = hs.slice(); score.setHits(hits); synth.setHits(hits); },
-    destroy() { cancelAnimationFrame(raf); cancelAnimationFrame(rateRaf); document.removeEventListener('keydown', onKey); score.destroy(); synth.destroy(); engine.pause(); engine.ctx.close(); root.replaceChildren(); },
+    destroy() { cancelAnimationFrame(raf); cancelAnimationFrame(rateRaf); document.removeEventListener('keydown', onKey); document.removeEventListener('pointerdown', closeVol); score.destroy(); synth.destroy(); engine.pause(); engine.ctx.close(); root.replaceChildren(); },
   };
 }

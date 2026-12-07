@@ -186,6 +186,11 @@ button.stepbtn { width: 32px; height: 100%; border: 0; box-shadow: none; backgro
   .dx-speedlbl { display: none; } .dx-loop, .dx-follow { height: 32px; padding: 0 10px; }
   .dx-speedbox { flex: 1; min-width: 0; } .dx-speed { flex: 1; width: 0; min-width: 56px; } .dx-speedval { min-width: 2.9em; }
   .dx-status { margin-left: auto; }
+  .dx-volpop { display: none; position: absolute; bottom: calc(100% + 10px); right: -8px; padding: 10px 12px; background: #fff;
+    border: 1px solid var(--line); border-radius: var(--r); box-shadow: 0 6px 20px rgba(24, 35, 51, .18); }
+  .dx-volbox.open .dx-volpop { display: flex; }
+  .dx-master { width: 150px; height: 28px; }
+  .dx-volbtn { width: 36px; height: 32px; }
   .dx-scorebox { height: calc(100svh - 160px); min-height: 230px; overflow: auto; padding: 0 2px; }
 }
 /* landscape phone: room for the whole transport on one line */
