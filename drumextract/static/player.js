@@ -5,12 +5,15 @@
 //   Synth        lookahead scheduler that plays the hit list through short synthesized drum voices
 //   Waveform     min/max peaks (from a decoded AudioBuffer, or from server JSON of the same shape)
 //   Score        editable lane grid (rows = BD/SD/HH/TT/CY, columns = grid cells) with highlight + waveform
+//   Notation     the same transcription as drum notation on a staff (notation.js; borrows the Score's loop methods)
 //   createPlayer glue: controls, mixer, rAF loop, save-on-edit
 //
 // Data in:  { stems: {drums, no_drums, mix} urls or AudioBuffers, hits: [{t, lane, vel}], cells: [{t, bar, beat, sub}] }
 // The clock: position(ctxTime) = anchor.pos + (ctxTime - anchor.ctx) * rate. Every consumer (sources,
 // synth, highlight) derives from that one mapping, so nothing can drift; seek, rate changes and loop wraps
 // just add an anchor (a restart of every source at one context time).
+
+import { Notation } from './notation.js';
 
 export const LANES = ['CY', 'HH', 'TT', 'SD', 'BD'];   // display order, top to bottom
 export const LANE_NAMES = { CY: 'Cymbal', HH: 'Hi-hat', TT: 'Toms', SD: 'Snare', BD: 'Kick' };
@@ -586,7 +589,7 @@ export class Score {
     if (typeof ResizeObserver !== 'undefined') {
       let pending = 0;
       this._ro = new ResizeObserver(() => {
-        if (pending || !this.rows?.length || Math.abs(this._width() - this.W) < 2) return;
+        if (pending || !this.rows?.length || !this.container.clientWidth || Math.abs(this._width() - this.W) < 2) return;   // hidden (other view): no re-render
         pending = requestAnimationFrame(() => { pending = 0; if (Math.abs(this._width() - this.W) >= 2) this.render(); });
       });
       this._ro.observe(container);
@@ -713,6 +716,7 @@ export class Score {
     this._drawAllHits();
     if (this.kc) this._drawCursor();
     this.renderMs = performance.now() - t0;
+    this.onRendered?.();
   }
   // ---- loop range. Set by dragging across the bar numbers (mouse), shift-click, long-press + drag (touch), or by
   // dragging the handles on the range's edges. Every drag works across rows: the bar under the pointer comes from the
@@ -905,6 +909,7 @@ export class Score {
         el(g, 'path', { d: `M${cx - r * 0.4} ${cy - r * 0.4}L${cx + r * 0.4} ${cy + r * 0.4}M${cx + r * 0.4} ${cy - r * 0.4}L${cx - r * 0.4} ${cy + r * 0.4}` });
       }
     }
+    if (this instanceof Score) this.onLoopDraw?.();
   }
   clearLoop() { if (this.loopBars) this.setLoopBars(null, true); }
   setQueuedBars(bars) { this.queuedBars = bars ? [Math.min(...bars), Math.max(...bars)] : null; this._drawLoop(); }
@@ -1058,6 +1063,9 @@ export class Score {
     window.scrollBy({ top: r.top - lo, behavior: 'smooth' });
   }
 }
+// the notation view draws the loop band, takes loop gestures and follow-scrolls exactly like the grid
+for (const m of ['_drawLoop', '_initLoopSelect', '_barAtPoint', '_rowAt', '_barAt', '_scroller', '_edgeSpeed', '_scrollTo', '_cellEnd', 'barLabel', '_barHead'])
+  if (!Object.prototype.hasOwnProperty.call(Notation.prototype, m)) Notation.prototype[m] = Score.prototype[m];
 
 // ---------------------------------------------------------------- createPlayer
 const TRACKS = [
@@ -1075,7 +1083,7 @@ const paint = r => r.style.setProperty('--p', `${100 * (r.value - r.min) / ((r.m
 const fmt = s => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`;
 const LOOP_PRESETS = [1, 2, 4, 8], LOOP_HINT_KEY = 'drumextract.loopHintSeen';
 const SPEED_MIN = 0.25, SPEED_MAX = 4, SPEED_SNAPS = [0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4], SPEED_SNAP_U = 0.012;
-const PITCH_MODE_KEY = 'drumextract.pitchMode', FOLLOW_KEY = 'drumextract.follow', MIX_OPEN_KEY = 'drumextract.mixOpen';
+const PITCH_MODE_KEY = 'drumextract.pitchMode', FOLLOW_KEY = 'drumextract.follow', MIX_OPEN_KEY = 'drumextract.mixOpen', VIEW_KEY = 'drumextract.view';
 const VOL_STEP = 3;   // dB per - / + press
 // Keyboard shortcuts: one list for the handler's documentation, the ? overlay and the tooltips.
 export const SHORTCUTS = [
@@ -1091,6 +1099,7 @@ export const SHORTCUTS = [
   [['0', 'Home'], 'Back to the start (of the loop, if one is set)'],
   [['Esc'], 'Close a popover; cancel a waiting loop move; then stop looping the bars'],
   [['.'], 'Follow the playhead on / off (scrolling the page yourself pauses it)'],
+  [['N'], 'Grid ↔ notation view'],
   [['?'], 'Show this list'],
 ];
 function h(tag, attrs = {}, ...kids) {
@@ -1292,7 +1301,7 @@ export async function createPlayer(root, opts) {
     h('div', { class: 'dx-keyshead' }, h('h2', { id: 'dx-keys-title' }, 'Keyboard shortcuts'),
       h('button', { type: 'button', class: 'ghost dx-keysclose', 'aria-label': 'Close', onclick: () => keysDlg.close() }, '×')),
     h('dl', {}, ...SHORTCUTS.flatMap(([keys, what]) => [h('dt', {}, ...keys.map(k => h('kbd', {}, k))), h('dd', {}, what)])),
-    h('p', { class: 'dx-keysnote' }, 'Shortcuts pause while you type in a field. With the mouse: click a bar number to loop from that bar, Shift-click another to loop everything between, click the loop to stop; click a cell to add or remove a hit.'));
+    h('p', { class: 'dx-keysnote' }, 'Shortcuts pause while you type in a field. With the mouse: click a bar number to loop from that bar, Shift-click another to loop everything between, click the loop to stop; click a cell to add or remove a hit. In the notation, click a bar to loop it.'));
   keysDlg.addEventListener('click', e => { if (e.target === keysDlg) keysDlg.close(); });   // click on the backdrop
   const showShortcuts = () => { if (!keysDlg.open) keysDlg.showModal(); };
   keysItem.addEventListener('click', () => { openMore(false); showShortcuts(); });
@@ -1302,8 +1311,13 @@ export async function createPlayer(root, opts) {
   const coarse = matchMedia('(pointer: coarse)').matches;
   const editBtn = h('button', { type: 'button', class: 'dx-editbtn', 'aria-pressed': 'false', title: 'Tap cells to add or remove hits' }, 'Edit hits');
   const undoBtn = h('button', { type: 'button', class: 'dx-undo', disabled: '', title: 'Undo the last edit (Ctrl+Z)' }, 'Undo');
-  const scoreTools = h('div', { class: 'dx-scoretools' }, ...(opts.beforeScore ? [opts.beforeScore] : []), h('span', { class: 'dx-tools' }, ...(coarse ? [editBtn] : []), undoBtn));
-  root.append(sentinel, transport, scoreTools, scoreBox, keysDlg);
+  // Grid | Notation: which view of the transcription the score area shows; remembered
+  const viewBtns = [['grid', 'Grid', 'Lane grid: see and edit every hit (N)'], ['notation', 'Notation', 'Drum notation on a staff (N)']]
+    .map(([v, text, title]) => h('button', { type: 'button', 'data-view': v, 'aria-pressed': String(v === 'grid'), title }, text));
+  const viewSeg = h('span', { class: 'dx-viewseg', role: 'group', 'aria-label': 'Score view' }, ...viewBtns);
+  const scoreTools = h('div', { class: 'dx-scoretools' }, ...(opts.beforeScore ? [opts.beforeScore] : []), h('span', { class: 'dx-tools' }, viewSeg, ...(coarse ? [editBtn] : []), undoBtn));
+  const notaBox = h('div', { class: 'dx-scorebox dx-notabox', hidden: '' });
+  root.append(sentinel, transport, scoreTools, scoreBox, notaBox, keysDlg);
   openMix((() => { try { return localStorage.getItem(MIX_OPEN_KEY) === '1'; } catch (e) { return false; } })(), false);
   const stuckIO = typeof IntersectionObserver !== 'undefined' ? new IntersectionObserver(([e]) => {
     transport.classList.toggle('stuck', !e.isIntersecting && e.boundingClientRect.top < 0);
@@ -1327,16 +1341,33 @@ export async function createPlayer(root, opts) {
   };
   const score = new Score(scoreBox, {
     onSeek: t => engine.seek(t),
-    onEdit: (hs) => { hits = hs; synth.setHits(hits); undoBtn.disabled = !score.history.length; save(); },
+    onEdit: (hs) => { hits = hs; synth.setHits(hits); undoBtn.disabled = !score.history.length; nota.refreshHits(); save(); },
   });
+  const nota = new Notation(score, notaBox);
+  score.onRendered = () => nota.render();    // grid or settings changed (a no-op while the notation is hidden)
+  score.onLoopDraw = () => nota._drawLoop();
+  let view = 'grid';
+  const active = () => (view === 'notation' ? nota : score);
+  const setView = (v, save = true) => {
+    view = v === 'notation' ? 'notation' : 'grid';
+    for (const b of viewBtns) b.setAttribute('aria-pressed', String(b.dataset.view === view));
+    scoreBox.hidden = view !== 'grid'; notaBox.hidden = view !== 'notation';
+    editBtn.hidden = view !== 'grid';
+    root.dataset.view = view;
+    nota.setActive(view === 'notation');
+    if (view === 'grid') { score._cur = -2; score._curRow = -1; if (score.cells.length && Math.abs(score._width() - score.W) >= 2) score.render(); }
+    if (save) try { localStorage.setItem(VIEW_KEY, view); } catch (e) { /* private mode */ }
+  };
+  for (const b of viewBtns) b.addEventListener('click', () => setView(b.dataset.view));
   // Follow: on by default, the choice remembered. Any manual scroll (wheel, touch drag, scroll keys, the scrollbar)
   // pauses it at once and offers "Back to playhead"; the button shows it is off meanwhile.
   const setFollow = (on, { save = true, paused = false } = {}) => {
-    score.follow = on;
+    score.follow = on; nota.follow = on;
     follow.setAttribute('aria-pressed', String(on));
     followPill.hidden = on || !paused;
     if (save) try { localStorage.setItem(FOLLOW_KEY, on ? '1' : '0'); } catch (e) { /* private mode */ }
-    if (on && score.rows?.[score._curRow] && engine.playing) score._scrollTo(score.rows[score._curRow].svg, true);
+    const v = active();
+    if (on && v.rows?.[v._curRow] && engine.playing) v._scrollTo(v.rows[v._curRow].svg, true);
   };
   follow.addEventListener('click', () => setFollow(!score.follow));
   followPill.addEventListener('click', () => setFollow(true));
@@ -1634,6 +1665,7 @@ export async function createPlayer(root, opts) {
   const drums = engine.tracks.get('drums');
   const waveform = opts.peaks ? Waveform.fromJSON(opts.peaks) : (drums?.buffer ? Waveform.fromAudioBuffer(drums.buffer) : null);
   if (waveform) score.setWaveform(waveform);
+  setView((() => { try { return localStorage.getItem(VIEW_KEY); } catch (e) { return null; } })() || 'grid', false);
 
   engine.on(type => {
     if (type !== 'play' && type !== 'pause' && type !== 'ended') return;
@@ -1662,7 +1694,7 @@ export async function createPlayer(root, opts) {
   const frame = () => {
     engine.checkEnded();
     const pos = smoothPos();
-    score.update(pos);
+    active().update(pos);
     // the label, the seek bar and its spoken value change a few times a second, not every frame (each write costs a
     // style / layout / accessibility update)
     const txt = `${fmt(pos)} / ${fmt(engine.duration)}`;
@@ -1701,6 +1733,7 @@ export async function createPlayer(root, opts) {
       case '-': case '_': setVol(Number(masterVol.value) - VOL_STEP); break;
       case '?': showShortcuts(); break;
       case '.': setFollow(!score.follow); break;
+      case 'n': setView(view === 'grid' ? 'notation' : 'grid'); break;
       case '[': case ']': if (!score.loopBars) return; moveLoop(k === ']' ? 1 : -1); break;
       case 'ArrowLeft': case 'ArrowRight':
         if (onRange || e.shiftKey) return;
@@ -1725,13 +1758,13 @@ export async function createPlayer(root, opts) {
   document.addEventListener('keydown', onKey);
 
   return {
-    engine, synth, score, waveform, loadMs, get masterDb() { return engine.volumeDb; }, setXfade, flipAB, setSide, setCompare, setSpeed, get speed() { return wantRate; }, setPitchMode, get xfade() { return xfPos; }, xfGain: xf, get drumsDb() { return drumsDb; },
+    engine, synth, score, nota, setView, get view() { return view; }, waveform, loadMs, get masterDb() { return engine.volumeDb; }, setXfade, flipAB, setSide, setCompare, setSpeed, get speed() { return wantRate; }, setPitchMode, get xfade() { return xfPos; }, xfGain: xf, get drumsDb() { return drumsDb; },
     get side() { return hearing.dataset.side; }, setFollow, get follow() { return score.follow; }, openMix, barClick: (bar, shift) => onBarClick(bar, shift), get muted() { return volMuted; }, get queued() { return queued; }, setClick, click, showShortcuts,
     get hits() { return hits; }, undo: () => score.undo(),
     setGrid(cells) { score.setGrid(cells); score.setHits(hits); click.setHits(clickHits()); if (loopRange) { loopRange = score.loopRange(); applyLoop(); } },   // settings change: audio untouched
     setLoop(on) { setLoopOn(on); }, setLoopBars(bars) { score.setLoopBars(bars, true); }, loopPreset, moveLoop, sizeLoop, get loop() { return engine.loop; },
-    setHits(hs) { hits = hs.slice(); score.setHits(hits); synth.setHits(hits); },
+    setHits(hs) { hits = hs.slice(); score.setHits(hits); synth.setHits(hits); nota.refreshHits(); },
     destroy() { window.removeEventListener('wheel', pauseFollow); window.removeEventListener('touchmove', pauseFollow); window.removeEventListener('keydown', onScrollKey); window.removeEventListener('pointerdown', onBarPointer);
-      stuckIO?.disconnect(); cancelAnimationFrame(raf); cancelAnimationFrame(rateRaf); document.removeEventListener('keydown', onKey); document.removeEventListener('pointerdown', closePops); clearTimeout(hintTimer); if (keysDlg.open) keysDlg.close(); score.destroy(); synth.destroy(); click.destroy(); engine.pause(); engine.ctx.close(); root.replaceChildren(); },
+      stuckIO?.disconnect(); cancelAnimationFrame(raf); cancelAnimationFrame(rateRaf); document.removeEventListener('keydown', onKey); document.removeEventListener('pointerdown', closePops); clearTimeout(hintTimer); if (keysDlg.open) keysDlg.close(); score.destroy(); nota.destroy(); synth.destroy(); click.destroy(); engine.pause(); engine.ctx.close(); root.replaceChildren(); },
   };
 }

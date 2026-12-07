@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parent.parent
 SITE, DOCS, APP = ROOT / "site", ROOT / "docs", ROOT / "drumextract/static"
 if "--out" in sys.argv:
     DOCS = Path(sys.argv[sys.argv.index("--out") + 1]).resolve()
-SHARED = ["player.js", "app.css"]   # one copy of the player for both front ends
+SHARED = ["player.js", "notation.js", "app.css"]   # one copy of the player for both front ends
 MODELS = Path(os.environ.get("DRUMEXTRACT_MODELS", ROOT / "webwork/models"))
 ORT = Path(os.environ.get("DRUMEXTRACT_ORT", ROOT / "webwork/npm/node_modules/onnxruntime-web/dist"))
 MODEL_FILES = ["htdemucs_2s_w16.onnx", "adtof_frame_rnn.onnx"]
