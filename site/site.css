@@ -265,17 +265,20 @@ button.stepbtn { width: 32px; height: 100%; border: 0; box-shadow: none; backgro
   .dx-opts { flex-wrap: nowrap; gap: 8px; }
   /* speed: a button with the speed opens slider, 1x and Keep pitch | Tape in a popover */
   .dx-speedbox { position: static; }
-  .dx-speedbtn { display: inline-flex; justify-content: center; width: 3.6em; padding: 0; font-variant-numeric: tabular-nums; }
-  .dx-speedpop { display: none; position: absolute; bottom: calc(100% + 10px); left: 10px; right: 10px; z-index: 12; height: auto; flex-wrap: wrap; gap: 10px 12px;
+  .dx-speedbtn { justify-content: center; width: 3.6em; padding: 0; } .dx-speedbtnlbl, .dx-speedbtn .dx-chev { display: none; } .dx-speedbtnval { width: auto; }
+  .dx-speedpop { display: none; position: absolute; top: auto; bottom: calc(100% + 10px); left: 10px; right: 10px; width: auto; z-index: 12; height: auto; flex-wrap: wrap; gap: 10px 12px;
     padding: 12px; background: #fff; border: 1px solid var(--line); border-radius: var(--r); box-shadow: 0 6px 20px rgba(24, 35, 51, .18); }
   .dx-speedbox.open .dx-speedpop { display: flex; }
   .dx-speedpop .dx-speedlbl { flex: 1 1 100%; gap: 10px; } .dx-speed { flex: 1; width: auto; min-width: 0; height: 36px; }
   .dx-speedpop .dx-speedval { width: 3em; }
   .dx-speedpop .dx-pitchmode { margin-left: auto; } .dx-pitchmode button { height: 34px; padding: 0 12px; font-size: var(--fs-sm); }
-  .dx-follow { flex: 1; }
-  .dx-follow { min-width: 0; padding: 0 10px; }
+  .dx-follow { min-width: 0; padding: 0 10px; justify-content: center; }
   .dx-mixbtn span { display: none; } .dx-mixbtn { width: var(--ctl-h); padding: 0; }
-  .dx-keysbtn { display: none; }
+  .dx-cluster { gap: 8px; } .dx-cl-view { flex: 1; } .dx-cl-view .dx-follow { width: 100%; } .dx-cl-mix { margin-left: 0; }
+  .dx-mixbox, .dx-morebox { position: static; }
+  .dx-mixbox .dx-listen { top: auto; bottom: calc(100% + 10px); left: 10px; right: 10px; width: auto; max-height: 60vh; overflow: auto; grid-template-columns: 1fr; }
+  .dx-morepop { top: auto; bottom: calc(100% + 10px); right: 10px; }
+  .dx-followpill { bottom: calc(180px + env(safe-area-inset-bottom, 0px)); }
   .dx-volpop { display: none; position: absolute; bottom: calc(100% + 10px); right: -4px; padding: 10px 12px; background: #fff;
     border: 1px solid var(--line); border-radius: var(--r); box-shadow: 0 6px 20px rgba(24, 35, 51, .18); }
   .dx-volbox.open .dx-volpop { display: flex; }

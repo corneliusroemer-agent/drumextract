@@ -278,8 +278,8 @@ function scoreHint() {
   const legend = node('ul', null, { className: 'legend' });
   legend.setAttribute('aria-label', 'Lanes');
   for (const [k, n] of [['cy', 'Cymbal'], ['hh', 'Hi-hat'], ['tt', 'Toms'], ['sd', 'Snare'], ['bd', 'Kick']]) legend.append(node('li', n, { className: `lane-key lane-key-${k}` }));
-  const tip = node('p', isTouch ? 'Tap the bar numbers to jump there. Long-press them and drag to loop bars. Turn on Edit hits to change the transcription.'
-    : 'Click a cell to add or remove a hit. Drag across the bar numbers to loop bars; drag the loop\'s edges to change it.', { className: 'tips' });
+  const tip = node('p', isTouch ? 'Tap a bar number to loop from that bar; tap the loop to stop. Turn on Edit hits to change the transcription.'
+    : 'Click a bar number to loop from that bar (Shift-click another to loop everything between); click the loop to stop. Click a cell to add or remove a hit.', { className: 'tips' });
   p.append(legend, tip);
   return p;
 }
@@ -304,6 +304,10 @@ async function openSong(spec) {
   $('player').replaceChildren();
   player = await createPlayer($('player'), {
     stems: spec.stems, hits: saved || spec.auto, cells: g.cells, beforeScore: scoreHint(),
+    moreItems: [   // the rare things, also reachable from the sticky bar
+      { label: 'Fix grid…', onClick: () => { setGridPanel(true); $('gridctl').scrollIntoView({ block: 'start', behavior: 'smooth' }); $('s-res').focus({ preventScroll: true }); } },
+      { label: 'Export…', onClick: () => { $('exportmenu').open = true; $('exportmenu').scrollIntoView({ block: 'center', behavior: 'smooth' }); $('exportmenu').querySelector('[data-exp]').focus({ preventScroll: true }); } },
+    ],
     onSave: hits => { $('reset-hits').hidden = false; return idb.set(spec.key, hits.map(({ t, lane, vel }) => ({ t, lane, vel }))); },
   });
   window.player = player;
@@ -815,24 +819,75 @@ $('go').addEventListener('click', process);
 $('backend').addEventListener('change', () => { renderInfo(); if (picked) pick(picked.file); });
 
 // ---- open a song from a link: the field, or ?url=<audio url> in the address (processes on its own on a desktop) ----
-const URL_FAIL = "Couldn't load that link. Download the file and drop it here instead.";
+// The fetch is mode 'cors'. Under the isolation service worker's COEP (credentialless, or require-corp with ?coep=corp)
+// a CORS response loads whether or not it carries Cross-Origin-Resource-Policy: CORS is what COEP accepts. A site
+// without CORS cannot be read by any page; a failed fetch gives no reason, so it is diagnosed with one more request.
+const URL_MSG = {
+  insecure: 'This link uses insecure http:// and browsers block it on this page.',
+  redirect: 'This link redirects somewhere browsers block on this page, usually insecure http://. Download it and drop it here instead.',
+  cors: "That site doesn't allow other pages to load its files. Download it and drop it here instead.",
+  stream: 'This looks like a live stream, not a file.',
+  page: 'That link is a web page, not an audio file.',
+  fail: "Couldn't load that link. Download the file and drop it here instead.",
+};
+const LINK_MAX_BYTES = 60e6, LINK_MAX_MS = 30000;   // no Content-Length and still going past either: a live stream
+class LinkError extends Error { constructor(kind) { super(kind); this.kind = kind; } }
+// why a cors fetch failed with no response. Fetched again without following redirects, a redirect comes back as an
+// opaque redirect (pages can't see its target; in practice http://, which is mixed content on this https page);
+// anything else is the server's missing CORS (an unreachable server ends up here too). A no-cors probe can't tell
+// more: under the service worker it fails for an audio file without CORS just as for an unreachable one.
+async function linkFailure(href) {
+  const r = await fetch(href, { cache: 'no-store', credentials: 'omit', mode: 'cors', redirect: 'manual' }).catch(() => null);
+  return r?.type === 'opaqueredirect' ? 'redirect' : 'cors';
+}
+const looksLikePage = (type, head) => /^(text\/|application\/(json|xhtml|xml))/i.test(type)
+  || /^\s*<(!doctype|html|head|\?xml)/i.test(new TextDecoder().decode(head.slice(0, 64)));
+const mb = n => (n / 1e6).toFixed(n < 10e6 ? 1 : 0);
+async function fetchLink(url, onProgress, signal) {
+  if (url.protocol === 'http:' && location.protocol === 'https:') throw new LinkError('insecure');
+  let r;
+  try { r = await fetch(url.href, { mode: 'cors', signal }); }
+  catch (e) { if (e.name === 'AbortError') throw e; throw new LinkError(await linkFailure(url.href)); }
+  if (!r.ok) throw Object.assign(new LinkError('fail'), { status: r.status });
+  if (location.protocol === 'https:' && r.url.startsWith('http:')) throw new LinkError('insecure');
+  const type = r.headers.get('content-type') || '', total = Number(r.headers.get('content-length')) || 0;
+  if ([...r.headers.keys()].some(k => k.startsWith('icy-'))) { r.body?.cancel(); throw new LinkError('stream'); }
+  const reader = r.body.getReader(), parts = [], t0 = performance.now();
+  let got = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (!got && looksLikePage(type, value)) { reader.cancel(); throw new LinkError('page'); }
+    parts.push(value); got += value.length;
+    onProgress(got, total);
+    if (!total && (got > LINK_MAX_BYTES || performance.now() - t0 > LINK_MAX_MS)) { reader.cancel(); throw new LinkError('stream'); }
+    if (total && got > total * 1.05 + 1e6) { reader.cancel(); throw new LinkError('stream'); }
+  }
+  if (!got && looksLikePage(type, new Uint8Array())) throw new LinkError('page');
+  return new Blob(parts, { type: type.split(';')[0] });
+}
+let linkAbort = null;
 async function loadUrl(u, { auto = false } = {}) {
   $('url-msg').textContent = '';
   let url;
   try { url = new URL(u); if (!/^https?:$/.test(url.protocol)) throw new Error(); } catch (e) { $('url-msg').textContent = 'That is not a web address (it should start with https://).'; return; }
+  linkAbort?.abort(); const ac = linkAbort = new AbortController();
   $('url-go').disabled = true; $('url-msg').textContent = 'Loading…';
   try {
-    const r = await fetch(url.href, { mode: 'cors' });
-    if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    const blob = await r.blob();
+    let shown = 0;   // progress text at most 4 times a second (the line is a live region)
+    const blob = await fetchLink(url, (got, total) => {
+      if (performance.now() - shown < 250) return; shown = performance.now();
+      $('url-msg').textContent = total ? `Loading… ${mb(got)} of ${mb(total)} MB (${Math.min(100, Math.round(100 * got / total))}%)` : `Loading… ${mb(got)} MB`;
+    }, ac.signal);
     const name = decodeURIComponent(url.pathname.split('/').pop() || 'song') || 'song';
     $('url-msg').textContent = '';
     await pick(new File([blob], name, { type: blob.type }), { auto });
     $('own').scrollIntoView({ block: 'start' });
   } catch (e) {
+    if (e.name === 'AbortError') return;
     console.warn('link', e);
-    $('url-msg').textContent = URL_FAIL;
-  } finally { $('url-go').disabled = false; }
+    $('url-msg').textContent = e.status ? `The server answered ${e.status}: ${URL_MSG.fail}` : URL_MSG[e.kind] || URL_MSG.fail;
+  } finally { if (linkAbort === ac) { $('url-go').disabled = false; linkAbort = null; } }
 }
 $('urlform').addEventListener('submit', e => { e.preventDefault(); if ($('url').value.trim()) loadUrl($('url').value.trim()); });
 
