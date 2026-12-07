@@ -2,9 +2,11 @@
 
     .venv/bin/python tools/build_demos.py [slug ...]
 
-Inputs:  data/demos/src/<slug>.<ext> + <slug>.meta.json (title, artist, license, url, page)
+Inputs:  data/demos/src/<slug>.<ext> + <slug>.meta.json (title, artist, license, url, page; optional, for the song picker:
+         tags, short labels like ["Funk", "16th notes"], and blurb, one line about the groove)
 Work:    data/demos/build/<slug>/ (a job dir: Demucs, ADTOF, beat_this, like the app)
-Output:  site/demos/<slug>/{drums,no_drums,original}.ogg (Opus), hits.json, analysis.json, grids.json
+Output:  site/demos/<slug>/{drums,no_drums,original}.ogg (Opus), hits.json, analysis.json, grids.json,
+         preview.json + preview-{drums,no_drums}.ogg (two bars, tools/build_previews.py)
          site/demos/index.json (list with attribution)
 Only redistributable (CC BY / CC0) tracks belong in data/demos/src.
 """
@@ -22,13 +24,15 @@ sys.path.insert(0, str(ROOT))
 from drumextract import export, pipeline  # noqa: E402
 from drumextract.audio import ffmpeg_exe  # noqa: E402
 from drumextract.jobs import Job  # noqa: E402
+sys.path.insert(0, str(ROOT / "tools"))
+import build_previews  # noqa: E402
 
 SRC, BUILD, OUT = ROOT / "data/demos/src", ROOT / "data/demos/build", ROOT / "site/demos"
 BITRATE = "96k"
 ORDER = ["delay-rock", "c-funk", "surf-shimmy", "acid-jazz", "everyone"]
 
 
-def build(slug: str) -> dict:
+def build(slug: str, prev: dict) -> dict:
     meta = json.loads((SRC / f"{slug}.meta.json").read_text())
     audio = next(p for p in SRC.glob(f"{slug}.*") if not p.name.endswith(".json"))
     jd = BUILD / slug
@@ -64,6 +68,13 @@ def build(slug: str) -> dict:
              "duration": round(m["duration"], 2), "transcriber": m.get("transcriber"), "beats": analysis["beat_tracker"],
              "bpm": analysis["bpm"], "hits": len(hits),
              "bytes": sum(p.stat().st_size for p in od.iterdir())}
+    # picker text: from the meta file, else kept from the current index.json
+    for k in ("tags", "blurb"):
+        if k in meta:
+            entry[k] = meta[k]
+        elif k in prev:
+            entry[k] = prev[k]
+    build_previews.build(slug)
     print(slug, entry["duration"], "s,", entry["hits"], "hits,", entry["bpm"], "BPM,", round(entry["bytes"] / 1e6, 1), "MB")
     return entry
 
@@ -73,7 +84,7 @@ def main(argv):
     index_p = OUT / "index.json"
     index = {e["slug"]: e for e in json.loads(index_p.read_text())} if index_p.exists() else {}
     for s in slugs:
-        index[s] = build(s)
+        index[s] = build(s, index.get(s, {}))
     OUT.mkdir(parents=True, exist_ok=True)
     entries = [index[s] for s in ORDER if s in index]
     index_p.write_text(json.dumps(entries, indent=1))
