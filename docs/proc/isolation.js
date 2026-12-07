@@ -1,5 +1,5 @@
 // Cross-origin isolation status for the page or a worker. ES module, no dependencies.
-//   import { isolation } from "./isolation.js?v=2207aea30c";
+//   import { isolation } from "./isolation.js?v=6094bb9a31";
 //   const { isolated, threads, reason } = isolation();
 //   ort.env.wasm.numThreads = threads;
 // threads follows onnxruntime-web's own default (min(4, ceil(cores/2))) unless maxThreads is given.

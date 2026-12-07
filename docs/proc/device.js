@@ -1,6 +1,6 @@
 // What the page needs to decide "full processing" vs "demos only" and which backend to offer.
 // ES module, no dependencies. await deviceInfo() -> { mobile, webgpu, adapter, memoryGB, cores, isolated, threads, advice }
-import { isolation } from "./isolation.js?v=2207aea30c";
+import { isolation } from "./isolation.js?v=6094bb9a31";
 
 export async function deviceInfo() {
   const n = navigator;

@@ -1,10 +1,10 @@
 // Static (GitHub Pages) shell: home (hero player, song picker, own song), in-browser processing of the visitor's own
 // song, player view. Edits, grid settings and processed songs are kept in IndexedDB. No server API.
-import { createPlayer, AudioEngine, Synth, LANES, LANE_NAMES } from './player.js?v=2207aea30c';
-import * as mc from './proc/modelcache.js?v=2207aea30c';
-import { deviceInfo } from './proc/device.js?v=2207aea30c';
-import { isolation } from './proc/isolation.js?v=2207aea30c';
-import { gridFrom, midiBytes, asciiTab, musicxml } from './proc/export.js?v=2207aea30c';
+import { createPlayer, AudioEngine, Synth, LANES, LANE_NAMES } from './player.js?v=6094bb9a31';
+import * as mc from './proc/modelcache.js?v=6094bb9a31';
+import { deviceInfo } from './proc/device.js?v=6094bb9a31';
+import { isolation } from './proc/isolation.js?v=6094bb9a31';
+import { gridFrom, midiBytes, asciiTab, musicxml } from './proc/export.js?v=6094bb9a31';
 
 const $ = id => document.getElementById(id);
 const fmtDur = s => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
@@ -646,7 +646,7 @@ const fmtEst = s => s < 90 ? `${Math.max(1, Math.round(s))} s` : `${Math.round(s
 function getWorker(backend) {
   if (worker && workerBackend === backend) return worker;
   worker?.terminate();
-  worker = new Worker(new URL('./proc/pipeline-worker.js?v=2207aea30c', import.meta.url), { type: 'module' });
+  worker = new Worker(new URL('./proc/pipeline-worker.js?v=6094bb9a31', import.meta.url), { type: 'module' });
   workerBackend = backend;
   return worker;
 }

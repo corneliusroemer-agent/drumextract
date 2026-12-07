@@ -222,7 +222,7 @@ pre { white-space: pre-wrap; background: #fff4f4; padding: 8px; }
 .dx-bar { stroke: #6b7788; stroke-width: 1.5; fill: none; }
 .dx-lane { font: 600 11px var(--font); fill: var(--ink-2); }
 .dx-barno { font: 650 10.5px var(--font); fill: var(--ink-2); font-variant-numeric: tabular-nums; }
-.dx-playhead { stroke: var(--ink); stroke-width: 2; will-change: transform; }
+.dx-playhead { position: absolute; left: 0; top: 0; width: 2px; margin-left: -1px; background: var(--ink); pointer-events: none; will-change: transform; z-index: 2; visibility: hidden; }
 .dx-beatno { font: 500 9.5px var(--font); fill: var(--faint); font-variant-numeric: tabular-nums; pointer-events: none; }
 .dx-barno { pointer-events: none; }
 .dx-loopnext { fill: var(--loop); fill-opacity: .05; stroke: var(--loop); stroke-width: 1.5; stroke-dasharray: 5 4; pointer-events: none; }
