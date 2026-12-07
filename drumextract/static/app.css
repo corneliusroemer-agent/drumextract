@@ -56,3 +56,6 @@ button { cursor: pointer; }
 [data-ab="B"] .dx-abl-b, [data-ab="mix"] .dx-abl-b { color: #fff; background: #2563eb; }
 .dx-hearing { font-weight: 700; }
 .dx-abhint { color: #7a8798; }
+.dx-speedbox { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.dx-speed { width: 130px; margin: 0; }
+.dx-speedval { display: inline-block; min-width: 3.4em; font-variant-numeric: tabular-nums; cursor: pointer; user-select: none; touch-action: manipulation; }

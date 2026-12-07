@@ -559,6 +559,7 @@ const TRACKS = [
   { id: 'synth', label: 'Transcription', db: -6, muted: false },
 ];
 const fmt = s => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`;
+const SPEED_MIN = 0.25, SPEED_MAX = 1.25, SPEED_SNAPS = [0.25, 1 / 3, 0.5, 2 / 3, 0.75, 1], SPEED_SNAP_U = 0.015;
 function h(tag, attrs = {}, ...kids) {
   const e = document.createElement(tag);
   for (const k in attrs) { if (k.startsWith('on')) e.addEventListener(k.slice(2), attrs[k]); else e.setAttribute(k, attrs[k]); }
@@ -579,12 +580,32 @@ export async function createPlayer(root, opts) {
   let dragging = false;
   seekBar.addEventListener('input', () => { dragging = true; });
   seekBar.addEventListener('change', () => { dragging = false; engine.seek(Number(seekBar.value)); });
-  const speed = h('select', { class: 'dx-speed', onchange: e => engine.setRate(Number(e.target.value)) },
-    ...[0.5, 0.75, 0.9, 1, 1.25].map(r => { const o = h('option', { value: r }, `${r}x`); if (r === 1) o.selected = true; return o; }));
+  // Speed: logarithmic slider, 0.25x..1.25x (1x at ~86% of the travel), snapping to the common practice speeds.
+  // Changes are applied once per frame while dragging; every track restarts in sync (AudioEngine.setRate).
+  const speedU = r => Math.log(r / SPEED_MIN) / Math.log(SPEED_MAX / SPEED_MIN);
+  const speedR = u => SPEED_MIN * Math.pow(SPEED_MAX / SPEED_MIN, u);
+  const speed = h('input', { type: 'range', class: 'dx-speed', min: 0, max: 1, step: 0.001, value: speedU(1), 'aria-label': 'Playback speed' });
+  const speedVal = h('span', { class: 'dx-speedval', title: 'Double-click to reset to 1×' }, '1×');
+  let rateRaf = 0, wantRate = 1;
+  const setSpeed = (r) => {
+    wantRate = clamp(r, SPEED_MIN, SPEED_MAX);
+    speed.value = speedU(wantRate);
+    speedVal.textContent = `${+wantRate.toFixed(2)}×`;
+    speed.setAttribute('aria-valuetext', speedVal.textContent);
+    if (!rateRaf) rateRaf = requestAnimationFrame(() => { rateRaf = 0; engine.setRate(wantRate); });
+  };
+  speed.addEventListener('input', () => {
+    const u = Number(speed.value), snap = SPEED_SNAPS.find(r => Math.abs(speedU(r) - u) < SPEED_SNAP_U);
+    setSpeed(snap ?? speedR(u));
+  });
+  let lastUp = 0;   // double-click / double-tap on the label resets to 1x (dblclick alone misses double-taps on iOS)
+  speedVal.addEventListener('pointerup', e => {
+    if (e.timeStamp - lastUp < 400) { setSpeed(1); lastUp = 0; } else lastUp = e.timeStamp;
+  });
   const follow = h('input', { type: 'checkbox', class: 'dx-follow', checked: '' });
   const mixer = h('div', { class: 'dx-mixer' });
   const scoreBox = h('div', { class: 'dx-scorebox' });
-  root.append(h('div', { class: 'dx-transport' }, playBtn, posLabel, seekBar, h('label', {}, 'Speed ', speed),
+  root.append(h('div', { class: 'dx-transport' }, playBtn, posLabel, seekBar, h('label', { class: 'dx-speedbox' }, 'Speed ', speed, speedVal),
                 h('label', {}, follow, ' Follow'), status), mixer, scoreBox);
 
   // save: debounced POST of the full hit list (the server owns exports)
@@ -699,10 +720,10 @@ export async function createPlayer(root, opts) {
   document.addEventListener('keydown', onKey);
 
   return {
-    engine, synth, score, waveform, loadMs, setXfade, flipAB, get xfade() { return xfPos; }, xfGain: xf, get drumsDb() { return drumsDb; },
+    engine, synth, score, waveform, loadMs, setXfade, flipAB, setSpeed, get speed() { return wantRate; }, get xfade() { return xfPos; }, xfGain: xf, get drumsDb() { return drumsDb; },
     get hits() { return hits; },
     setGrid(cells) { score.setGrid(cells); score.setHits(hits); },          // settings change: audio untouched
     setHits(hs) { hits = hs.slice(); score.setHits(hits); synth.setHits(hits); },
-    destroy() { cancelAnimationFrame(raf); document.removeEventListener('keydown', onKey); synth.destroy(); engine.pause(); engine.ctx.close(); root.replaceChildren(); },
+    destroy() { cancelAnimationFrame(raf); cancelAnimationFrame(rateRaf); document.removeEventListener('keydown', onKey); synth.destroy(); engine.pause(); engine.ctx.close(); root.replaceChildren(); },
   };
 }

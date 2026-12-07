@@ -100,7 +100,7 @@ with sync_playwright() as pw:
     after = pg.evaluate("player.engine.audiblePosition()")
     check("grid change keeps playback running", pg.evaluate("player.engine.playing") and after > before, f"{before:.2f} -> {after:.2f}")
     pg.select_option("#s-res", "16")
-    pg.select_option(".dx-speed", "0.75")
+    pg.evaluate("player.setSpeed(0.75)")
     a = pg.evaluate("player.engine.audiblePosition()"); time.sleep(2); c = pg.evaluate("player.engine.audiblePosition()")
     check("0.75x speed advances 0.75 s/s", 1.2 < c - a < 1.8, f"{c - a:.2f}s in 2s")
     vis = pg.evaluate("""(() => { const c = player.score.container, i = player.score._cur, svg = player.score.rows[player.score.cellRow[i]].svg;
