@@ -4,6 +4,7 @@ import { createPlayer } from './player.js';
 import * as mc from './proc/modelcache.js';
 import { deviceInfo } from './proc/device.js';
 import { isolation } from './proc/isolation.js';
+import { gridFrom, midiBytes, asciiTab, musicxml } from './proc/export.js';
 
 const $ = id => document.getElementById(id);
 const fmtDur = s => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
@@ -25,7 +26,7 @@ const idb = (() => {
            del: k => tx('readwrite', s => s.delete(k)).catch(() => {}) };
 })();
 
-let demos = [], player = null, current = null, local = null;
+let demos = [], player = null, current = null, local = null, settings = null;
 
 async function home() {
   for (const s of ['home', 'job']) $(s).hidden = s !== 'home';
@@ -49,12 +50,14 @@ async function openSong(spec) {
   $('job-title').textContent = spec.title;
   $('job-info').textContent = spec.info;
   $('attribution').replaceChildren(...(spec.attribution || []));
-  const saved = await idb.get(spec.key);
-  const res = $('s-res').value;
-  showGrid(spec.grids[res]);
+  const [saved, sv] = await Promise.all([idb.get(spec.key), idb.get('settings:' + spec.key)]);
+  settings = { resolution: 16, tempo_factor: 1, meter: 0, phase: 0, nudge: 0, ...(sv || {}) };
+  setControls();
+  const g = currentGrid();
+  showGrid(g);
   $('player').replaceChildren();
   player = await createPlayer($('player'), {
-    stems: spec.stems, hits: saved || spec.auto, cells: spec.grids[res].cells,
+    stems: spec.stems, hits: saved || spec.auto, cells: g.cells,
     onSave: hits => idb.set(spec.key, hits.map(({ t, lane, vel }) => ({ t, lane, vel }))),
   });
   window.player = player;
@@ -68,11 +71,11 @@ async function openDemo(slug) {
   const base = `demos/${slug}/`;
   const link = document.createElement('a'); link.href = d.page; link.textContent = `"${d.name}" by ${d.artist}`;
   const lic = document.createElement('a'); lic.href = d.license_url || '#'; lic.textContent = d.license;
-  const [auto, grids] = await Promise.all([getJSON(base + 'hits.json'), getJSON(base + 'grids.json')]);
+  const [auto, grids, analysis] = await Promise.all([getJSON(base + 'hits.json'), getJSON(base + 'grids.json'), getJSON(base + 'analysis.json')]);
   return openSong({
     key: `edits:demo:${slug}`, title: d.name, info: `${d.artist} · ${fmtDur(d.duration)} · ${d.transcriber} · beats: ${d.beats} · precomputed`,
     stems: { drums: base + 'drums.ogg', no_drums: base + 'no_drums.ogg', mix: base + 'original.ogg' },
-    auto, grids, attribution: [link, ' · ', lic],
+    auto, grids, analysis, attribution: [link, ' · ', lic],
   });
 }
 
@@ -80,18 +83,52 @@ function showGrid(g) {
   const s = g.summary;
   $('grid-summary').textContent = `≈${s.median_bpm} BPM · ${s.meter}/4 · bar 1 at ${s.first_downbeat.toFixed(2)} s · ${s.source}`;
 }
-$('s-res').addEventListener('change', () => {
+// grid settings: precomputed grids for the defaults, gridFrom (same code as the Python app) otherwise
+const isDefault = s => s.tempo_factor === 1 && !s.meter && !s.phase && !s.nudge;
+function currentGrid() {
+  return isDefault(settings) && current.grids?.[settings.resolution] ? current.grids[settings.resolution] : gridFrom(current.analysis, settings);
+}
+function setControls() {
+  $('s-res').value = settings.resolution; $('s-tf').value = settings.tempo_factor; $('s-meter').value = settings.meter;
+  $('s-ph').textContent = settings.phase; $('s-nudge').value = Math.round(settings.nudge * 1000);
+}
+function applySettings(patch) {
   if (!current) return;
-  const g = current.grids[$('s-res').value];
+  Object.assign(settings, patch);
+  setControls();
+  const g = currentGrid();
   showGrid(g); player?.setGrid(g.cells);   // score only; audio keeps playing
-});
+  idb.set('settings:' + current.key, { ...settings });
+}
+$('s-res').addEventListener('change', e => applySettings({ resolution: Number(e.target.value) }));
+$('s-tf').addEventListener('change', e => applySettings({ tempo_factor: Number(e.target.value) }));
+$('s-meter').addEventListener('change', e => applySettings({ meter: Number(e.target.value) }));
+$('s-ph-').addEventListener('click', () => applySettings({ phase: Math.max(-7, settings.phase - 1) }));
+$('s-ph+').addEventListener('click', () => applySettings({ phase: Math.min(7, settings.phase + 1) }));
+$('s-nudge').addEventListener('change', e => applySettings({ nudge: Math.max(-0.5, Math.min(0.5, Number(e.target.value) / 1000)) }));
+function download(data, name, type) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([data], { type })); a.download = name;
+  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+document.querySelectorAll('[data-exp]').forEach(b => b.addEventListener('click', () => {
+  if (!current || !player) return;
+  const hits = player.hits, a = current.analysis, name = current.title.replace(/[^\w.-]+/g, '_');
+  const kind = b.dataset.exp;
+  if (kind === 'mid') download(midiBytes(hits, a, settings), `${name}.mid`, 'audio/midi');
+  else if (kind === 'qmid') download(midiBytes(hits, a, settings, { quantize: true }), `${name}_quantized.mid`, 'audio/midi');
+  else if (kind === 'tab') download(asciiTab(hits, a, settings), `${name}_tab.txt`, 'text/plain');
+  else download(musicxml(hits, a, settings, current.title), `${name}.musicxml`, 'application/vnd.recordare.musicxml+xml');
+}));
 $('reset-hits').onclick = async () => {
   if (!current || !confirm('Discard your edits for this song?')) return;
   await idb.del(current.key); player?.setHits(current.auto);
 };
 
 // ---- own song: device check, model status, decode, worker pipeline ----
-const PER_MIN = { webgpu: 12, wasm: 160, wasm1: 500 };   // rough seconds of processing per audio minute
+// rough seconds of processing per audio minute (Apple M-series, Chrome: WebGPU 6, WASM 8 threads 22,
+// 1 thread 100; slower machines take longer, so these are rounded up)
+const PER_MIN = { webgpu: 10, wasm: 40, wasm1: 120 };
 let cfg = null, manifest = null, dev = null, picked = null, worker = null, workerBackend = null;
 
 function backendGuess() {
