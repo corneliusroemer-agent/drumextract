@@ -7,12 +7,12 @@
 //      {type:'stage', stage, ms}                       a stage finished
 //      {type:'result', drums:[L,R], no_drums:[L,R], hits, analysis, grids, backend, numThreads, isolated, timings}
 //      {type:'error', message}
-import * as mc from './modelcache.js?v=fcc27376df';
-import { separate } from './demucs.js?v=fcc27376df';
-import { transcribe, downmix } from './adtof.js?v=fcc27376df';
-import { track } from './beats.js?v=fcc27376df';
-import { TempoMap } from './grid.js?v=fcc27376df';
-import { gridFrom, RESOLUTIONS } from './export.js?v=fcc27376df';
+import * as mc from './modelcache.js?v=95184f40de';
+import { separate } from './demucs.js?v=95184f40de';
+import { transcribe, downmix } from './adtof.js?v=95184f40de';
+import { track } from './beats.js?v=95184f40de';
+import { TempoMap } from './grid.js?v=95184f40de';
+import { gridFrom, RESOLUTIONS } from './export.js?v=95184f40de';
 
 export const DEMUCS = 'htdemucs_2s_w16.onnx', ADTOF = 'adtof_frame_rnn.onnx';
 let ort = null, manifest = null;

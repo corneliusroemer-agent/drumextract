@@ -45,7 +45,6 @@ td.num { font-variant-numeric: tabular-nums; }
 .hint { font-size: 12px; margin: 0 0 4px; }
 pre { white-space: pre-wrap; background: #fff4f4; padding: 8px; }
 button { cursor: pointer; }
-@media (max-width: 700px) { .dx-mixer { grid-template-columns: 1fr 1fr !important; } }
 .dx-drums { grid-column: span 2; display: flex; flex-direction: column; align-items: stretch; gap: 6px; }
 .dx-drumsrow { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
 .dx-vol-drumsgroup { width: 160px; }
@@ -56,3 +55,34 @@ button { cursor: pointer; }
 [data-ab="B"] .dx-abl-b, [data-ab="mix"] .dx-abl-b { color: #fff; background: #2563eb; }
 .dx-hearing { font-weight: 700; }
 .dx-abhint { color: #7a8798; }
+.dx-speedbox { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.dx-speed { width: 130px; margin: 0; }
+.dx-speedval { display: inline-block; min-width: 3.4em; font-variant-numeric: tabular-nums; cursor: pointer; user-select: none; touch-action: manipulation; }
+.dx-opts { display: contents; }
+.dx-loop { padding: 3px 10px; border: 1px solid #b9c2ce; border-radius: 4px; background: #fff; font-weight: 600; white-space: nowrap; }
+.dx-loop[aria-pressed=true] { background: #b45309; border-color: #b45309; color: #fff; }
+.dx-loophead { fill: #b45309; fill-opacity: .28; }
+.dx-loopbody { fill: #f59e0b; fill-opacity: .10; }
+[data-loop=off] .dx-loophead { fill-opacity: .12; } [data-loop=off] .dx-loopbody { fill-opacity: .04; }
+.dx-pos { flex-shrink: 0; white-space: nowrap; } .dx-transport label { white-space: nowrap; }
+.dx-play, .dx-ab, .dx-score, .dx-transport, .dx-mixer { touch-action: manipulation; }
+@media (pointer: coarse) { .dx-abhint { display: none; } }
+/* tablets and small windows: drums card on its own row, the other tracks side by side, each on one line */
+@media (max-width: 1100px) {
+  .dx-mixer { grid-template-columns: 1fr 1fr; gap: 6px; }
+  .dx-track:not(.dx-drums) { grid-template-columns: auto 1fr auto auto; gap: 4px 10px; padding: 6px 10px; }
+  .dx-track:not(.dx-drums) > label { order: 4; white-space: nowrap; }
+  .dx-track > .dx-vol { width: 100%; min-width: 0; margin: 0; }
+  .dx-name { white-space: nowrap; }
+}
+/* phones: one mixer card per row, full-width sliders */
+@media (max-width: 700px) {
+  .dx-mixer { grid-template-columns: 1fr !important; }
+  .dx-drums { grid-column: auto; }
+  .dx-drumsrow:first-child { display: grid; grid-template-columns: auto 1fr auto; gap: 6px 10px; }
+  .dx-vol-drumsgroup { width: 100%; margin: 0; }
+  .dx-drumsrow:first-child .dx-ab { grid-row: 2; grid-column: 1; }
+  .dx-drumsrow:first-child .dx-hearing { grid-row: 2; grid-column: 2 / 4; }
+  .dx-xfade { order: 3; flex: 1 0 100%; margin: 0; }
+  .dx-abl-b { margin-left: auto; }
+}

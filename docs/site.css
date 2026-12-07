@@ -33,3 +33,49 @@ button.linkbtn { background: none; border: 0; padding: 0; color: #2563eb; text-d
 .localinfo { font-size: 12px; margin: 6px 0; }
 .localinfo summary { cursor: pointer; color: #5b6b80; }
 .localinfo pre { margin: 4px 0 0; padding: 8px 10px; background: #f6f8fa; border-radius: 5px; white-space: pre-wrap; font-size: 12px; }
+.coarse-only, #attribution-m, .gridctl > summary { display: none; }
+@media (pointer: coarse) { .fine-only { display: none; } .coarse-only { display: inline; } }
+button, select, input, summary, a { touch-action: manipulation; }
+
+/* Compact layout: phones in portrait (narrow) or landscape (short). Keep in sync with `compact` in site.js. */
+@media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
+  .top { padding: 8px 12px; gap: 10px; }
+  .top .sub { font-size: 12px; line-height: 1.3; }
+  body[data-view=job] .top .sub { display: none; }
+  main { padding: 8px 10px; }
+  .card { padding: 10px 12px; }
+  .jobhead { gap: 2px 12px; } .jobhead h2 { margin: 4px 0 0; } #job-info { font-size: 12px; flex-basis: 100%; }
+  #attribution-m { display: block; margin: 2px 0 8px; }
+  .gridctl { margin-bottom: 8px; }
+  .gridctl > summary { display: list-item; cursor: pointer; padding: 9px 12px; background: #fff; border: 1px solid #dde1e7; border-radius: 6px; font-weight: 600; }
+  .gridctl > summary .muted { font-weight: 400; font-size: 12px; margin-left: 4px; }
+  .gridctl[open] > summary { border-radius: 6px 6px 0 0; border-bottom: 0; }
+  .gridctl[open] > .settings { border-radius: 0 0 6px 6px; margin-bottom: 0; padding-top: 4px; }
+  .settings { gap: 10px 14px; }
+  .settings select, .settings input, .settings button { min-height: 32px; font-size: 15px; }
+  .settings #grid-summary { flex-basis: 100%; font-size: 12px; }
+  .settings #attribution { display: none; }
+  .exports { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; } .exports button { margin: 0; }
+  .hint { margin: 0 0 8px; }
+  /* transport: fixed to the bottom of the screen so you can scrub while reading the score */
+  body[data-view=job] { padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px)); }
+  .dx-transport { position: fixed; top: auto; left: 0; right: 0; bottom: 0; z-index: 10; margin: 0;
+    display: grid; grid-template-columns: auto auto 1fr; gap: 4px 10px; padding: 8px 12px calc(8px + env(safe-area-inset-bottom, 0px));
+    background: #fff; border-top: 1px solid #dde1e7; box-shadow: 0 -2px 10px rgba(24, 35, 51, .08); }
+  .dx-play { width: 68px; height: 40px; font-size: 15px; }
+  .dx-pos { width: auto; white-space: nowrap; font-size: 13px; }
+  .dx-seek { width: 100%; min-width: 0; height: 32px; margin: 0; }
+  .dx-opts { display: flex; grid-column: 1 / -1; gap: 12px; align-items: center; font-size: 13px; }
+  .dx-speedlbl { display: none; } .dx-loop { padding: 4px 12px; min-height: 32px; }
+  .dx-speedbox { flex: 1; min-width: 0; } .dx-speed { flex: 1; width: 0; min-width: 56px; height: 28px; } .dx-speedval { min-width: 2.9em; }
+  .dx-status { min-width: 0; margin-left: auto; font-size: 12px; }
+  .dx-scorebox { height: calc(100svh - 150px); min-height: 230px; }
+}
+/* landscape phone: room for the whole transport on one line */
+@media (pointer: coarse) and (max-height: 500px) and (min-width: 560px) {
+  body[data-view=job] { padding-bottom: calc(60px + env(safe-area-inset-bottom, 0px)); }
+  .dx-transport { grid-template-columns: auto auto 1fr auto; }
+  .dx-opts { grid-column: auto; }
+  .dx-scorebox { height: calc(100svh - 72px); }
+}
+.foot .credits { font-size: 13px; color: #4a5768; margin: 0 0 6px; }

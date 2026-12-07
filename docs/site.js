@@ -1,10 +1,10 @@
 // Static (GitHub Pages) shell: demo list, in-browser processing of the visitor's own song, player view,
 // edits kept in IndexedDB. No server API.
-import { createPlayer } from './player.js?v=fcc27376df';
-import * as mc from './proc/modelcache.js?v=fcc27376df';
-import { deviceInfo } from './proc/device.js?v=fcc27376df';
-import { isolation } from './proc/isolation.js?v=fcc27376df';
-import { gridFrom, midiBytes, asciiTab, musicxml } from './proc/export.js?v=fcc27376df';
+import { createPlayer } from './player.js?v=95184f40de';
+import * as mc from './proc/modelcache.js?v=95184f40de';
+import { deviceInfo } from './proc/device.js?v=95184f40de';
+import { isolation } from './proc/isolation.js?v=95184f40de';
+import { gridFrom, midiBytes, asciiTab, musicxml } from './proc/export.js?v=95184f40de';
 
 const $ = id => document.getElementById(id);
 const fmtDur = s => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
@@ -28,7 +28,15 @@ const idb = (() => {
 
 let demos = [], player = null, current = null, local = null, settings = null;
 
+// Compact layout (phones, portrait or landscape): grid/export controls collapse into a <details>, the transport
+// bar sits at the bottom of the screen. Must match the media query in site.css.
+const compact = matchMedia('(max-width: 700px), (pointer: coarse) and (max-height: 500px)');
+const syncCompact = () => { $('gridctl').open = !compact.matches; };
+compact.addEventListener('change', syncCompact);
+syncCompact();
+
 async function home() {
+  document.body.dataset.view = 'home';
   for (const s of ['home', 'job']) $(s).hidden = s !== 'home';
   if (!demos.length) demos = await getJSON('demos/index.json');
   const edited = await Promise.all(demos.map(d => idb.get(`edits:demo:${d.slug}`)));
@@ -45,11 +53,13 @@ async function home() {
 // ---- song view (demo or own song) ----
 // spec: {key, title, info, stems: {drums, no_drums, mix} (URLs or AudioBuffers), auto, grids, attribution?}
 async function openSong(spec) {
+  document.body.dataset.view = 'job';
   for (const s of ['home', 'job']) $(s).hidden = s !== 'job';
   current = spec;
   $('job-title').textContent = spec.title;
   $('job-info').textContent = spec.info;
   $('attribution').replaceChildren(...(spec.attribution || []));
+  $('attribution-m').replaceChildren(...(spec.attribution || []).map(n => n.cloneNode?.(true) ?? n));
   const [saved, sv] = await Promise.all([idb.get(spec.key), idb.get('settings:' + spec.key)]);
   settings = { resolution: 16, tempo_factor: 1, meter: 0, phase: 0, nudge: 0, ...(sv || {}) };
   setControls();
@@ -87,6 +97,7 @@ const beatLabel = src => {
 function showGrid(g) {
   const s = g.summary;
   $('grid-summary').textContent = `≈${s.median_bpm} BPM · ${s.meter}/4 · bar 1 at ${s.first_downbeat.toFixed(2)} s · ${beatLabel(s.source)}`;
+  $('grid-summary-m').textContent = `≈${s.median_bpm} BPM · ${s.meter}/4`;
 }
 // grid settings: precomputed grids for the defaults, gridFrom (same code as the Python app) otherwise
 const isDefault = s => s.tempo_factor === 1 && !s.meter && !s.phase && !s.nudge;
@@ -317,7 +328,7 @@ const STAGES = [
 function getWorker(backend) {
   if (worker && workerBackend === backend) return worker;
   worker?.terminate();
-  worker = new Worker(new URL('./proc/pipeline-worker.js?v=fcc27376df', import.meta.url), { type: 'module' });
+  worker = new Worker(new URL('./proc/pipeline-worker.js?v=95184f40de', import.meta.url), { type: 'module' });
   workerBackend = backend;
   return worker;
 }

@@ -1,6 +1,6 @@
 // ADTOF drum transcription in the browser: a JS port of drumextract/transcribe.py.
 //
-//   import { transcribe } from "./adtof.js?v=fcc27376df";
+//   import { transcribe } from "./adtof.js?v=95184f40de";
 //   import * as ort from "./ort.wasm.min.mjs";          // onnxruntime-web, self-hosted
 //   const hits = await transcribe(mono44k, { ort, modelUrl: "models/adtof_frame_rnn.onnx" });
 //   // -> [{t, lane, vel}] sorted by (t, lane), same as Hit.to_json() in the app
@@ -18,7 +18,7 @@ export const THRESHOLDS = { BD: 0.22, SD: 0.10, TT: 0.40, HH: 0.22, CY: 0.30 };
 export const BANDS = { BD: [30, 150], SD: [150, 4000], TT: [60, 400], HH: [6000, 16000], CY: [4000, 16000] };
 const CHUNK = 6000, OV = 500;                                     // 60 s chunks, 5 s context
 const f32 = Math.fround;
-import { resample } from "./resample.js?v=fcc27376df";
+import { resample } from "./resample.js?v=95184f40de";
 
 // ---------- audio prep ----------
 /** Mean of channels in float32 (librosa.to_mono). */
