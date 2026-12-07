@@ -396,6 +396,14 @@ export class Score {
       bars[bars.length - 1].push(i);
     });
     const barW = (W - this.labelW) / this.barsPerRow;
+    // Cells sit at their (beat, sub) slot with a full bar's cell width. The first and last bar are
+    // usually cut by the song's start/end: they keep the cell width of a complete bar instead of
+    // stretching their few cells over the whole bar (lead-in before the first beat, the tail).
+    const subs = this.cells.reduce((m, c) => Math.max(m, c.sub + 1), 1);
+    const counts = new Map();
+    for (const cs of bars.slice(1, -1)) counts.set(cs.length, (counts.get(cs.length) || 0) + 1);
+    const nominal = counts.size ? [...counts].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0][0] : 4 * subs;
+    const slotsOf = (cs, bi) => (bi === 0 || bi === bars.length - 1) ? Math.max(cs.length, nominal) : cs.length;
     this.cellX = new Float64Array(this.cells.length); this.cellW = new Float64Array(this.cells.length);
     this.cellRow = new Int32Array(this.cells.length);
     for (let b0 = 0; b0 < bars.length; b0 += this.barsPerRow) {
@@ -405,10 +413,17 @@ export class Score {
       const idx = rowBars.flat();
       // grid geometry
       rowBars.forEach((cellsOfBar, j) => {
-        const w = barW / cellsOfBar.length;
-        cellsOfBar.forEach((ci, k) => { this.cellX[ci] = this.labelW + j * barW + k * w; this.cellW[ci] = w; this.cellRow[ci] = r; });
+        const bi = b0 + j, n = slotsOf(cellsOfBar, bi), w = barW / n;
+        const first = this.cells[cellsOfBar[0]];
+        const off = bi === 0 ? Math.max(0, Math.min(n - cellsOfBar.length, first.beat * subs + first.sub)) : 0;   // lead-in: right-aligned
+        cellsOfBar.forEach((ci, k) => { this.cellX[ci] = this.labelW + j * barW + (off + k) * w; this.cellW[ci] = w; this.cellRow[ci] = r; });
       });
       el(svg, 'rect', { x: this.labelW, y: head, width: rowBars.length * barW, height: gridH, class: 'dx-bg' });
+      rowBars.forEach((cellsOfBar, j) => {   // part of a cut bar outside the song: shaded
+        const x0 = this.labelW + j * barW, xa = this.cellX[cellsOfBar[0]], ci = cellsOfBar[cellsOfBar.length - 1], xb = this.cellX[ci] + this.cellW[ci];
+        if (xa - x0 > 1) el(svg, 'rect', { x: x0, y: head, width: xa - x0, height: gridH, class: 'dx-out' });
+        if (x0 + barW - xb > 1) el(svg, 'rect', { x: xb, y: head, width: x0 + barW - xb, height: gridH, class: 'dx-out' });
+      });
       const hl = el(svg, 'rect', { x: -100, y: head, width: 0, height: gridH + this.waveH + 4, class: 'dx-hl' });
       let d = '', dBeat = '', dBar = '';
       for (const ci of idx) {
@@ -418,6 +433,7 @@ export class Score {
         else d += `M${x} ${head}V${head + gridH}`;
       }
       const xEnd = this.labelW + rowBars.length * barW;
+      rowBars.forEach((_, j) => { dBar += `M${(this.labelW + j * barW).toFixed(1)} ${head - 4}V${head + gridH}`; });
       dBar += `M${xEnd.toFixed(1)} ${head - 4}V${head + gridH}`;
       for (let l = 0; l <= this.lanes.length; l++) d += `M${this.labelW} ${head + l * this.laneH}H${xEnd.toFixed(1)}`;
       el(svg, 'path', { d, class: 'dx-grid' }); el(svg, 'path', { d: dBeat, class: 'dx-beat' }); el(svg, 'path', { d: dBar, class: 'dx-bar' });

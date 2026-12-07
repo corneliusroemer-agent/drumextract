@@ -74,6 +74,11 @@ def main():
         (out / "analysis.json").write_text(json.dumps(analysis))
         print("run:", json.dumps(run))
         pg.screenshot(path=str(out / "3-player.png"))
+        # score layout: every cell as wide as a full bar's cell, also in a bar cut by the song start/end
+        lay = pg.evaluate("""(() => { const s = player.score, w = Array.from(s.cellW);
+            return {min: Math.min(...w), max: Math.max(...w), first: [s.cells[0].t, s.cells[0].bar, s.cells[0].beat, s.cells[0].sub, s.cellX[0] - s.labelW]}; })()""")
+        layout_ok = lay["max"] / lay["min"] < 1.01
+        print(f"score cell widths {lay['min']:.2f}..{lay['max']:.2f} px, first cell {lay['first']} -> {'OK' if layout_ok else 'FAIL'}")
         # playback: position must advance
         pg.click(".dx-play")
         time.sleep(2.5)
@@ -93,7 +98,7 @@ def main():
         pg.click(".dx-play")
         (out / "console.log").write_text("\n".join(logs))
         br.close()
-    res = {"run": run, "playback_ok": play_ok, "ab_ok": ab_ok}
+    res = {"run": run, "playback_ok": play_ok, "ab_ok": ab_ok, "layout_ok": layout_ok, "layout": lay}
     if a.ref:
         from evaluate import evaluate, aggregate
         ref = json.loads(Path(a.ref).read_text())
@@ -106,6 +111,8 @@ def main():
         print("per lane F:", {l: round(v["f"], 4) for l, v in per.items()})
         print("aggregate:", json.dumps(agg))
     (out / "result.json").write_text(json.dumps(res, indent=1, default=str))
+    if not (play_ok and ab_ok and layout_ok):
+        sys.exit(1)
 
 
 if __name__ == "__main__":
