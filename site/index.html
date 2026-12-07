@@ -1,9 +1,25 @@
 <!doctype html>
 <html lang="en">
 <meta charset="utf-8">
-<title>DrumExtract – drums out of any song, in your browser</title>
+<title>DrumExtract – pull the drums out of any song, in your browser</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="Isolate the drums of a song, transcribe kick/snare/hi-hat/toms/cymbals, and check the transcription against the music. Runs entirely in your browser.">
+<meta name="description" content="Isolate the drums of a song, see every kick, snare, hi-hat, tom and cymbal on a bar grid, and flip between the real drums and the transcription to hear if it's right. Runs entirely in your browser; nothing is uploaded.">
+<meta name="theme-color" content="#f4f5f7">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="canonical" href="https://corneliusroemer-agent.github.io/drumextract/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="DrumExtract">
+<meta property="og:title" content="DrumExtract – pull the drums out of any song">
+<meta property="og:description" content="See every hit on a bar grid and flip between the real drums and the transcription to hear if it's right. Runs in your browser; nothing is uploaded.">
+<meta property="og:url" content="https://corneliusroemer-agent.github.io/drumextract/">
+<meta property="og:image" content="https://corneliusroemer-agent.github.io/drumextract/img/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="DrumExtract: a drum score with kick, snare, hi-hat, tom and cymbal lanes">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="DrumExtract – pull the drums out of any song">
+<meta name="twitter:description" content="See every hit on a bar grid and flip between the real drums and the transcription. Runs in your browser.">
+<meta name="twitter:image" content="https://corneliusroemer-agent.github.io/drumextract/img/og.png">
 <script src="coi-config.js"></script>
 <script src="coi-serviceworker.js"></script>
 <link rel="stylesheet" href="app.css">
@@ -116,9 +132,9 @@
   </section>
 </main>
 <footer class="foot">
-  <p class="credits">Idea, proof of concept and first working version: Anna Parker · Built by Cornelius Roemer with Claude Code (Opus 5.5)</p>
-  <p>Runs entirely in your browser; no audio is uploaded anywhere. Separation: <a href="https://github.com/facebookresearch/demucs">Demucs</a> htdemucs (MIT). Transcription: <a href="https://github.com/MZehren/ADTOF">ADTOF</a> (model weights <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/">CC BY-NC-SA 4.0</a> — this site is non-commercial). Beats: <a href="https://github.com/CPJKU/beat_this">beat_this</a> (MIT, demo songs) or an onset-autocorrelation tracker (your songs). Runtime: <a href="https://onnxruntime.ai/">ONNX Runtime Web</a> (MIT).
-    Demo music credits: <a href="demos/LICENSES.md">demos/LICENSES.md</a> · third-party components: <a href="THIRD_PARTY.md">THIRD_PARTY.md</a></p>
+  <p class="credits">Idea, proof of concept and first working version: Anna Parker · Built by Cornelius Roemer with Claude Code (Opus 5.5, maybe 5.6)</p>
+  <p>Runs entirely in your browser; your audio is never uploaded. <a href="https://github.com/corneliusroemer-agent/drumextract">Source on GitHub</a></p>
+  <p>Built on <a href="https://github.com/facebookresearch/demucs">Demucs</a>, <a href="https://github.com/MZehren/ADTOF">ADTOF</a> (weights <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/">CC BY-NC-SA 4.0</a>, so this site is non-commercial), <a href="https://github.com/CPJKU/beat_this">beat_this</a> and <a href="https://onnxruntime.ai/">ONNX Runtime Web</a> · <a href="demos/LICENSES.md">Music credits</a> · <a href="THIRD_PARTY.md">Third-party licences</a></p>
 </footer>
 <script type="module" src="site.js"></script>
 </html>
