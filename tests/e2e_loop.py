@@ -37,6 +37,9 @@ with sync_playwright() as pw:
     b = pw.chromium.launch(args=["--autoplay-policy=no-user-gesture-required", "--mute-audio"])
     ctx = b.new_context(viewport={"width": 1400, "height": 900})
     ctx.add_init_script(INSTRUMENT)
+    # the checks below read the AudioBufferSourceNodes, which play speeds other than 1x only in Tape mode
+    # (Keep pitch, the default, plays them through time-stretchers: tests/e2e_pitch.py)
+    ctx.add_init_script("localStorage.setItem('drumextract.pitchMode', 'tape')")
     pg = ctx.new_page()
     errors = []; pg.on("pageerror", lambda e: errors.append(str(e)))
     pg.goto(BASE + "?prefetch=0#demo/delay-rock")
