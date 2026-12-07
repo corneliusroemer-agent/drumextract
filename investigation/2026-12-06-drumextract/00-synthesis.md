@@ -1,6 +1,6 @@
 # 00 Synthesis: DrumExtract v0.3 investigation
 
-Entry point for the investigation of 2026-12-06. Topics 01–04 were cut short when the user asked for a running app first (PRIORITY.md). Each report lists what it did not run. Topic 07 was run by a helper on the user's Mac (Demucs on GPU) and supplies the full Demucs-stem evaluation.
+Entry point for the investigation of 2026-12-06. Topics 01–04 were cut short when the user asked for a running app first (PRIORITY.md). Each report lists what it did not run. Topics 08–10 (the browser pipeline for the static site) were stopped when that work moved to the user's Mac; their reports list what is open. Topic 07 was run by a helper on the user's Mac (Demucs on GPU) and supplies the full Demucs-stem evaluation.
 
 ## Reports
 
@@ -13,6 +13,9 @@ Entry point for the investigation of 2026-12-06. Topics 01–04 were cut short w
 | 04 | [04-separation.md](04-separation.md) | Demucs settings: time vs quality | partial; timings confounded by load, no SDR |
 | 05 | [05-player.md](05-player.md) | one-clock Web Audio player, sync, streaming | done, prototype + Playwright tests |
 | 07 | [07-mac-offload.md](07-mac-offload.md) | Demucs stems for all 87 eval tracks; v0.2 and ADTOF on mix / stem / drum-only | done |
+| 08 | [08-browser-demucs.md](08-browser-demucs.md) | htdemucs two-stem in the browser (ONNX, WASM/WebGPU) | stopped at handover: export + JS DSP + WASM run work (154 s per audio min, 4 threads); browser-vs-Python SDR and WebGPU not run |
+| 09 | [09-browser-adtof.md](09-browser-adtof.md) | ADTOF, beats, grid and exports in the browser | stopped at handover: ADTOF hits identical to Python on one stem; grid/export JS byte-identical in 238 cases; beat_this export and multi-track parity not run |
+| 10 | [10-static-hosting.md](10-static-hosting.md) | Pages hosting: isolation, model caching, ORT files, publishing | stopped at handover: coi-serviceworker (with a first-load fix), Cache API loader, 26 browser checks pass; note: branch-built Pages needs Actions enabled |
 
 ## Decisions, with the numbers behind them
 

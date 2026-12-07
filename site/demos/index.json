@@ -13,5 +13,35 @@
   "bpm": 111.11,
   "hits": 990,
   "bytes": 6857218
+ },
+ {
+  "slug": "c-funk",
+  "title": "C-Funk (ISRC USUAN1100001).mp3",
+  "artist": "Kevin MacLeod",
+  "license": "CC BY 3.0",
+  "license_url": "https://creativecommons.org/licenses/by/3.0",
+  "page": "https://commons.wikimedia.org/wiki/File:C-Funk_(ISRC_USUAN1100001).mp3",
+  "name": "C-Funk",
+  "duration": 170.32,
+  "transcriber": "ADTOF Frame_RNN (PyTorch port)",
+  "beats": "beat_this final0",
+  "bpm": 115.38,
+  "hits": 1316,
+  "bytes": 7241023
+ },
+ {
+  "slug": "surf-shimmy",
+  "title": "Surf Shimmy (ISRC USUAN1700018).mp3",
+  "artist": "Kevin MacLeod",
+  "license": "CC BY 3.0",
+  "license_url": "https://creativecommons.org/licenses/by/3.0",
+  "page": "https://commons.wikimedia.org/wiki/File:Surf_Shimmy_(ISRC_USUAN1700018).mp3",
+  "name": "Surf Shimmy",
+  "duration": 122.88,
+  "transcriber": "ADTOF Frame_RNN (PyTorch port)",
+  "beats": "beat_this final0",
+  "bpm": 166.67,
+  "hits": 839,
+  "bytes": 4514522
  }
 ]

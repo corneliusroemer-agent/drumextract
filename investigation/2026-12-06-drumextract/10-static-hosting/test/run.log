@@ -1,0 +1,29 @@
+wrote /home/agent/work/drumextract/data/static-hosting/www/drumextract/models/manifest.json: 2 files, 49166245 bytes
+/home/agent/work/drumextract/data/static-hosting/www/drumextract
+PASS A crossOriginIsolated after SW reload  {"crossOriginIsolated": true, "sab": "function", "controlled": true, "url": "http://127.0.0.1:8780/drumextract/index.html", "secondsToIsolated": 0.24, "iso": {"isolated": true, "threads": 2, "cores": 4, "reason": "isolated"}}
+PASS A SharedArrayBuffer available
+PASS A isolation().threads > 1  {"isolated": true, "threads": 2, "cores": 4, "reason": "isolated"}
+PASS A ORT wasm numThreads>1 in worker  {"type": "done", "build": "wasm", "iso": {"isolated": true, "threads": 2, "cores": 4, "reason": "isolated"}, "numThreads": 2, "workerIsolated": true, "createMs": 453, "msPerRun": 66.4, "y0": 11532.840023435361, "modelSource": "network", "progressEvents": 3}
+PASS A threads faster than 1 thread (>1.3x)  {"1thread_ms": 124, "auto_ms": 66.4}
+PASS A same output 1 vs N threads (sum of Y)  [11532.840023435361, 11532.840023435361]
+PASS A asyncify (webgpu) build runs WASM EP threaded  {"type": "done", "build": "webgpu", "iso": {"isolated": true, "threads": 2, "cores": 4, "reason": "isolated"}, "numThreads": 2, "workerIsolated": true, "createMs": 915, "msPerRun": 77.7, "y0": 11532.840023435361, "modelSource": "cache", "progressEvents": 1}
+PASS A explicit wasmPaths works
+PASS A ORT glue/wasm fetched from relative vendor/ort/  4
+PASS E offline (network off, manifest in memory): model from cache  {"bytes": 24000000, "info": {"source": "cache", "stored": true}}
+PASS E first load: network, stored, size shown before  {"files": [{"name": "big.bin", "size": 24000000, "cached": false}], "bytesToDownload": 24000000, "totalBytes": 24000000, "storage": {"usage": 6028, "quota": 10737424268, "persisted": false, "cacheApi": true}, "fitsInQuota": true}
+PASS E progress events with manifest total  4
+PASS E second load from cache, zero GETs of big.bin  [0, 1, 1]
+PASS E second load status says cached
+PASS F sha256 mismatch rejected  "Error: big.bin: sha256 mismatch (got f86e596f75d546d9c608f0df9e3a073a5da7266d04178fed28bfe4c5e2f6eb63, manifest 0000000000000000000000000000000000000000000000000000000000000000)"
+PASS G stale entry and old cache name evicted  {"deletedEntries": 1, "deletedCaches": ["drumextract-models-v0"], "remaining": ["big.bin?sha256=f86e596f75d546d9c608f0df9e3a073a5da7266d04178fed28bfe4c5e2f6eb63"], "cacheNames": ["drumextract-models-v1"]}
+PASS H quota short: fitsInQuota false shown, model still returned, not stored  {"before": {"files": [{"name": "big.bin", "size": 24000000, "cached": false}], "bytesToDownload": 24000000, "totalBytes": 24000000, "storage": {"usage": 5000000, "quota": 6000000, "persisted": false, "cacheApi": true}, "fitsInQuota": false}, "info": {"source": "network", "stored": false, "storeError
+PASS B require-corp: isolated, ORT threaded  {"type": "done", "build": "wasm", "iso": {"isolated": true, "threads": 2, "cores": 4, "reason": "isolated"}, "numThreads": 2, "workerIsolated": true, "createMs": 894, "msPerRun": 140.2, "y0": 11532.840023435361, "modelSource": "network", "progressEvents": 6}
+PASS B HF download under COEP require-corp (CORS via 302 to CDN)  {"source": "network", "stored": true, "storeError": null}
+PASS A(HF) page isolated
+PASS A HF download under COEP credentialless, sha ok, cached  {"config": {"source": "network", "stored": true, "storeError": null}, "onnx": {"source": "network", "stored": true, "storeError": null, "ms": 648}, "onnx_again": {"source": "cache", "stored": true}}
+PASS R first visit isolated 10/10 credentialless  {"ok": 10, "max_s": 0.36, "navigations": [2]}
+PASS R first visit isolated 10/10 ?coep=corp  {"ok": 10, "max_s": 0.39, "navigations": [2]}
+PASS C ?nocoi: not isolated, threads 1, ORT runs  {"page": {"crossOriginIsolated": false, "sab": "undefined", "controlled": false, "url": "http://127.0.0.1:8780/drumextract/index.html?nocoi"}, "iso": {"isolated": false, "threads": 1, "cores": 4, "reason": "disabled by ?nocoi"}, "ort": {"type": "done", "build": "wasm", "iso": {"isolated": false, "th
+PASS C ?nocoi after SW installed: unregistered, not isolated  {"crossOriginIsolated": false, "sab": "undefined", "controlled": false, "url": "http://127.0.0.1:8780/drumextract/index.html?nocoi", "registrations": 0}
+PASS D SW blocked: not isolated, threads 1, ORT runs  {"page": {"crossOriginIsolated": false, "sab": "undefined", "controlled": false, "url": "http://127.0.0.1:8780/drumextract/index.html"}, "iso": {"isolated": false, "threads": 1, "cores": 4, "reason": "isolation service worker not active yet"}, "ort": {"type": "done", "build": "wasm", "iso": {"isolat
+26/26 checks pass

@@ -1,0 +1,812 @@
+{
+ "chromium": "159.0.8154.6",
+ "A_page": {
+  "crossOriginIsolated": true,
+  "sab": "function",
+  "controlled": true,
+  "url": "http://127.0.0.1:8780/drumextract/index.html",
+  "secondsToIsolated": 0.24,
+  "iso": {
+   "isolated": true,
+   "threads": 2,
+   "cores": 4,
+   "reason": "isolated"
+  }
+ },
+ "checks": [
+  {
+   "check": "A crossOriginIsolated after SW reload",
+   "ok": true,
+   "detail": {
+    "crossOriginIsolated": true,
+    "sab": "function",
+    "controlled": true,
+    "url": "http://127.0.0.1:8780/drumextract/index.html",
+    "secondsToIsolated": 0.24,
+    "iso": {
+     "isolated": true,
+     "threads": 2,
+     "cores": 4,
+     "reason": "isolated"
+    }
+   }
+  },
+  {
+   "check": "A SharedArrayBuffer available",
+   "ok": true,
+   "detail": null
+  },
+  {
+   "check": "A isolation().threads > 1",
+   "ok": true,
+   "detail": {
+    "isolated": true,
+    "threads": 2,
+    "cores": 4,
+    "reason": "isolated"
+   }
+  },
+  {
+   "check": "A ORT wasm numThreads>1 in worker",
+   "ok": true,
+   "detail": {
+    "type": "done",
+    "build": "wasm",
+    "iso": {
+     "isolated": true,
+     "threads": 2,
+     "cores": 4,
+     "reason": "isolated"
+    },
+    "numThreads": 2,
+    "workerIsolated": true,
+    "createMs": 453,
+    "msPerRun": 66.4,
+    "y0": 11532.840023435361,
+    "modelSource": "network",
+    "progressEvents": 3
+   }
+  },
+  {
+   "check": "A threads faster than 1 thread (>1.3x)",
+   "ok": true,
+   "detail": {
+    "1thread_ms": 124,
+    "auto_ms": 66.4
+   }
+  },
+  {
+   "check": "A same output 1 vs N threads (sum of Y)",
+   "ok": true,
+   "detail": [
+    11532.840023435361,
+    11532.840023435361
+   ]
+  },
+  {
+   "check": "A asyncify (webgpu) build runs WASM EP threaded",
+   "ok": true,
+   "detail": {
+    "type": "done",
+    "build": "webgpu",
+    "iso": {
+     "isolated": true,
+     "threads": 2,
+     "cores": 4,
+     "reason": "isolated"
+    },
+    "numThreads": 2,
+    "workerIsolated": true,
+    "createMs": 915,
+    "msPerRun": 77.7,
+    "y0": 11532.840023435361,
+    "modelSource": "cache",
+    "progressEvents": 1
+   }
+  },
+  {
+   "check": "A explicit wasmPaths works",
+   "ok": true,
+   "detail": null
+  },
+  {
+   "check": "A ORT glue/wasm fetched from relative vendor/ort/",
+   "ok": true,
+   "detail": 4
+  },
+  {
+   "check": "E offline (network off, manifest in memory): model from cache",
+   "ok": true,
+   "detail": {
+    "bytes": 24000000,
+    "info": {
+     "source": "cache",
+     "stored": true
+    }
+   }
+  },
+  {
+   "check": "E first load: network, stored, size shown before",
+   "ok": true,
+   "detail": {
+    "files": [
+     {
+      "name": "big.bin",
+      "size": 24000000,
+      "cached": false
+     }
+    ],
+    "bytesToDownload": 24000000,
+    "totalBytes": 24000000,
+    "storage": {
+     "usage": 6028,
+     "quota": 10737424268,
+     "persisted": false,
+     "cacheApi": true
+    },
+    "fitsInQuota": true
+   }
+  },
+  {
+   "check": "E progress events with manifest total",
+   "ok": true,
+   "detail": 4
+  },
+  {
+   "check": "E second load from cache, zero GETs of big.bin",
+   "ok": true,
+   "detail": [
+    0,
+    1,
+    1
+   ]
+  },
+  {
+   "check": "E second load status says cached",
+   "ok": true,
+   "detail": null
+  },
+  {
+   "check": "F sha256 mismatch rejected",
+   "ok": true,
+   "detail": "Error: big.bin: sha256 mismatch (got f86e596f75d546d9c608f0df9e3a073a5da7266d04178fed28bfe4c5e2f6eb63, manifest 0000000000000000000000000000000000000000000000000000000000000000)"
+  },
+  {
+   "check": "G stale entry and old cache name evicted",
+   "ok": true,
+   "detail": {
+    "deletedEntries": 1,
+    "deletedCaches": [
+     "drumextract-models-v0"
+    ],
+    "remaining": [
+     "big.bin?sha256=f86e596f75d546d9c608f0df9e3a073a5da7266d04178fed28bfe4c5e2f6eb63"
+    ],
+    "cacheNames": [
+     "drumextract-models-v1"
+    ]
+   }
+  },
+  {
+   "check": "H quota short: fitsInQuota false shown, model still returned, not stored",
+   "ok": true,
+   "detail": {
+    "before": {
+     "files": [
+      {
+       "name": "big.bin",
+       "size": 24000000,
+       "cached": false
+      }
+     ],
+     "bytesToDownload": 24000000,
+     "totalBytes": 24000000,
+     "storage": {
+      "usage": 5000000,
+      "quota": 6000000,
+      "persisted": false,
+      "cacheApi": true
+     },
+     "fitsInQuota": false
+    },
+    "info": {
+     "source": "network",
+     "stored": false,
+     "storeError": "QuotaExceededError"
+    },
+    "bytes": 24000000
+   }
+  },
+  {
+   "check": "B require-corp: isolated, ORT threaded",
+   "ok": true,
+   "detail": {
+    "type": "done",
+    "build": "wasm",
+    "iso": {
+     "isolated": true,
+     "threads": 2,
+     "cores": 4,
+     "reason": "isolated"
+    },
+    "numThreads": 2,
+    "workerIsolated": true,
+    "createMs": 894,
+    "msPerRun": 140.2,
+    "y0": 11532.840023435361,
+    "modelSource": "network",
+    "progressEvents": 6
+   }
+  },
+  {
+   "check": "B HF download under COEP require-corp (CORS via 302 to CDN)",
+   "ok": true,
+   "detail": {
+    "source": "network",
+    "stored": true,
+    "storeError": null
+   }
+  },
+  {
+   "check": "A(HF) page isolated",
+   "ok": true,
+   "detail": null
+  },
+  {
+   "check": "A HF download under COEP credentialless, sha ok, cached",
+   "ok": true,
+   "detail": {
+    "config": {
+     "source": "network",
+     "stored": true,
+     "storeError": null
+    },
+    "onnx": {
+     "source": "network",
+     "stored": true,
+     "storeError": null,
+     "ms": 648
+    },
+    "onnx_again": {
+     "source": "cache",
+     "stored": true
+    }
+   }
+  },
+  {
+   "check": "R first visit isolated 10/10 credentialless",
+   "ok": true,
+   "detail": {
+    "ok": 10,
+    "max_s": 0.36,
+    "navigations": [
+     2
+    ]
+   }
+  },
+  {
+   "check": "R first visit isolated 10/10 ?coep=corp",
+   "ok": true,
+   "detail": {
+    "ok": 10,
+    "max_s": 0.39,
+    "navigations": [
+     2
+    ]
+   }
+  },
+  {
+   "check": "C ?nocoi: not isolated, threads 1, ORT runs",
+   "ok": true,
+   "detail": {
+    "page": {
+     "crossOriginIsolated": false,
+     "sab": "undefined",
+     "controlled": false,
+     "url": "http://127.0.0.1:8780/drumextract/index.html?nocoi"
+    },
+    "iso": {
+     "isolated": false,
+     "threads": 1,
+     "cores": 4,
+     "reason": "disabled by ?nocoi"
+    },
+    "ort": {
+     "type": "done",
+     "build": "wasm",
+     "iso": {
+      "isolated": false,
+      "threads": 1,
+      "cores": 4,
+      "reason": "page is not cross-origin isolated"
+     },
+     "numThreads": 1,
+     "workerIsolated": false,
+     "createMs": 368,
+     "msPerRun": 122.9,
+     "y0": 11532.840023435361,
+     "modelSource": "network",
+     "progressEvents": 2
+    }
+   }
+  },
+  {
+   "check": "C ?nocoi after SW installed: unregistered, not isolated",
+   "ok": true,
+   "detail": {
+    "crossOriginIsolated": false,
+    "sab": "undefined",
+    "controlled": false,
+    "url": "http://127.0.0.1:8780/drumextract/index.html?nocoi",
+    "registrations": 0
+   }
+  },
+  {
+   "check": "D SW blocked: not isolated, threads 1, ORT runs",
+   "ok": true,
+   "detail": {
+    "page": {
+     "crossOriginIsolated": false,
+     "sab": "undefined",
+     "controlled": false,
+     "url": "http://127.0.0.1:8780/drumextract/index.html"
+    },
+    "iso": {
+     "isolated": false,
+     "threads": 1,
+     "cores": 4,
+     "reason": "isolation service worker not active yet"
+    },
+    "ort": {
+     "type": "done",
+     "build": "wasm",
+     "iso": {
+      "isolated": false,
+      "threads": 1,
+      "cores": 4,
+      "reason": "page is not cross-origin isolated"
+     },
+     "numThreads": 1,
+     "workerIsolated": false,
+     "createMs": 377,
+     "msPerRun": 120.7,
+     "y0": 11532.840023435361,
+     "modelSource": "network",
+     "progressEvents": 2
+    }
+   }
+  }
+ ],
+ "A_ort": {
+  "wasm_auto": {
+   "type": "done",
+   "build": "wasm",
+   "iso": {
+    "isolated": true,
+    "threads": 2,
+    "cores": 4,
+    "reason": "isolated"
+   },
+   "numThreads": 2,
+   "workerIsolated": true,
+   "createMs": 453,
+   "msPerRun": 66.4,
+   "y0": 11532.840023435361,
+   "modelSource": "network",
+   "progressEvents": 3
+  },
+  "wasm_1thread": {
+   "type": "done",
+   "build": "wasm",
+   "iso": {
+    "isolated": true,
+    "threads": 2,
+    "cores": 4,
+    "reason": "isolated"
+   },
+   "numThreads": 1,
+   "workerIsolated": true,
+   "createMs": 269,
+   "msPerRun": 124,
+   "y0": 11532.840023435361,
+   "modelSource": "cache",
+   "progressEvents": 1
+  },
+  "asyncify_auto": {
+   "type": "done",
+   "build": "webgpu",
+   "iso": {
+    "isolated": true,
+    "threads": 2,
+    "cores": 4,
+    "reason": "isolated"
+   },
+   "numThreads": 2,
+   "workerIsolated": true,
+   "createMs": 915,
+   "msPerRun": 77.7,
+   "y0": 11532.840023435361,
+   "modelSource": "cache",
+   "progressEvents": 1
+  },
+  "wasm_explicitPaths": {
+   "type": "done",
+   "build": "wasm",
+   "iso": {
+    "isolated": true,
+    "threads": 2,
+    "cores": 4,
+    "reason": "isolated"
+   },
+   "numThreads": 2,
+   "workerIsolated": true,
+   "createMs": 531,
+   "msPerRun": 76.7,
+   "y0": 11532.840023435361,
+   "modelSource": "cache",
+   "progressEvents": 1
+  }
+ },
+ "E_cache": {
+  "first": {
+   "bytes": 24000000,
+   "ms": 374,
+   "before": {
+    "files": [
+     {
+      "name": "big.bin",
+      "size": 24000000,
+      "cached": false
+     }
+    ],
+    "bytesToDownload": 24000000,
+    "totalBytes": 24000000,
+    "storage": {
+     "usage": 6028,
+     "quota": 10737424268,
+     "persisted": false,
+     "cacheApi": true
+    },
+    "fitsInQuota": true
+   },
+   "info": {
+    "source": "network",
+    "stored": true,
+    "storeError": null
+   },
+   "ticks": 4,
+   "lastTick": [
+    24000000,
+    24000000
+   ]
+  },
+  "second": {
+   "bytes": 24000000,
+   "ms": 71,
+   "before": {
+    "files": [
+     {
+      "name": "big.bin",
+      "size": 24000000,
+      "cached": true
+     }
+    ],
+    "bytesToDownload": 0,
+    "totalBytes": 24000000,
+    "storage": {
+     "usage": 24006388,
+     "quota": 10761424628,
+     "persisted": false,
+     "cacheApi": true
+    },
+    "fitsInQuota": true
+   },
+   "info": {
+    "source": "cache",
+    "stored": true
+   },
+   "ticks": 1,
+   "lastTick": [
+    24000000,
+    24000000
+   ]
+  },
+  "bigbin_GETs": [
+   0,
+   1,
+   1
+  ]
+ },
+ "G_evict": {
+  "deletedEntries": 1,
+  "deletedCaches": [
+   "drumextract-models-v0"
+  ],
+  "remaining": [
+   "big.bin?sha256=f86e596f75d546d9c608f0df9e3a073a5da7266d04178fed28bfe4c5e2f6eb63"
+  ],
+  "cacheNames": [
+   "drumextract-models-v1"
+  ]
+ },
+ "storage": {
+  "usage": 24006388,
+  "quota": 10761424628,
+  "persisted": false,
+  "cacheApi": true
+ },
+ "H_quota": {
+  "before": {
+   "files": [
+    {
+     "name": "big.bin",
+     "size": 24000000,
+     "cached": false
+    }
+   ],
+   "bytesToDownload": 24000000,
+   "totalBytes": 24000000,
+   "storage": {
+    "usage": 5000000,
+    "quota": 6000000,
+    "persisted": false,
+    "cacheApi": true
+   },
+   "fitsInQuota": false
+  },
+  "info": {
+   "source": "network",
+   "stored": false,
+   "storeError": "QuotaExceededError"
+  },
+  "bytes": 24000000
+ },
+ "B_corp": {
+  "page": {
+   "crossOriginIsolated": true,
+   "sab": "function",
+   "controlled": true,
+   "url": "http://127.0.0.1:8780/drumextract/index.html?coep=corp"
+  },
+  "ort": {
+   "type": "done",
+   "build": "wasm",
+   "iso": {
+    "isolated": true,
+    "threads": 2,
+    "cores": 4,
+    "reason": "isolated"
+   },
+   "numThreads": 2,
+   "workerIsolated": true,
+   "createMs": 894,
+   "msPerRun": 140.2,
+   "y0": 11532.840023435361,
+   "modelSource": "network",
+   "progressEvents": 6
+  }
+ },
+ "B_hf": {
+  "bytes": 22972370,
+  "ms": 679,
+  "before": {
+   "files": [
+    {
+     "name": "onnx/model_quantized.onnx",
+     "size": 22972370,
+     "cached": false
+    }
+   ],
+   "bytesToDownload": 22972370,
+   "totalBytes": 22972370,
+   "storage": {
+    "usage": 25172637,
+    "quota": 10762590877,
+    "persisted": false,
+    "cacheApi": true
+   },
+   "fitsInQuota": true
+  },
+  "info": {
+   "source": "network",
+   "stored": true,
+   "storeError": null
+  },
+  "ticks": 4,
+  "lastTick": [
+   22972370,
+   22972370
+  ]
+ },
+ "A_hf": {
+  "config": {
+   "source": "network",
+   "stored": true,
+   "storeError": null
+  },
+  "onnx": {
+   "source": "network",
+   "stored": true,
+   "storeError": null,
+   "ms": 648
+  },
+  "onnx_again": {
+   "source": "cache",
+   "stored": true
+  }
+ },
+ "R_first_visit_credentialless": [
+  {
+   "ok": true,
+   "s": 0.32,
+   "navigations": 2
+  },
+  {
+   "ok": true,
+   "s": 0.33,
+   "navigations": 2
+  },
+  {
+   "ok": true,
+   "s": 0.36,
+   "navigations": 2
+  },
+  {
+   "ok": true,
+   "s": 0.32,
+   "navigations": 2
+  },
+  {
+   "ok": true,
+   "s": 0.32,
+   "navigations": 2
+  },
+  {
+   "ok": true,
+   "s": 0.32,
+   "navigations": 2
+  },
+  {
+   "ok": true,
+   "s": 0.36,
+   "navigations": 2
+  },
+  {
+   "ok": true,
+   "s": 0.31,
+   "navigations": 2
+  },
+  {
+   "ok": true,
+   "s": 0.36,
+   "navigations": 2
+  },
+  {
+   "ok": true,
+   "s": 0.3,
+   "navigations": 2
+  }
+ ],
+ "R_first_visit?coep=corp": [
+  {
+   "ok": true,
+   "s": 0.26,
+   "navigations": 2
+  },
+  {
+   "ok": true,
+   "s": 0.28,
+   "navigations": 2
+  },
+  {
+   "ok": true,
+   "s": 0.32,
+   "navigations": 2
+  },
+  {
+   "ok": true,
+   "s": 0.34,
+   "navigations": 2
+  },
+  {
+   "ok": true,
+   "s": 0.39,
+   "navigations": 2
+  },
+  {
+   "ok": true,
+   "s": 0.29,
+   "navigations": 2
+  },
+  {
+   "ok": true,
+   "s": 0.26,
+   "navigations": 2
+  },
+  {
+   "ok": true,
+   "s": 0.25,
+   "navigations": 2
+  },
+  {
+   "ok": true,
+   "s": 0.26,
+   "navigations": 2
+  },
+  {
+   "ok": true,
+   "s": 0.26,
+   "navigations": 2
+  }
+ ],
+ "C_nocoi": {
+  "page": {
+   "crossOriginIsolated": false,
+   "sab": "undefined",
+   "controlled": false,
+   "url": "http://127.0.0.1:8780/drumextract/index.html?nocoi"
+  },
+  "iso": {
+   "isolated": false,
+   "threads": 1,
+   "cores": 4,
+   "reason": "disabled by ?nocoi"
+  },
+  "ort": {
+   "type": "done",
+   "build": "wasm",
+   "iso": {
+    "isolated": false,
+    "threads": 1,
+    "cores": 4,
+    "reason": "page is not cross-origin isolated"
+   },
+   "numThreads": 1,
+   "workerIsolated": false,
+   "createMs": 368,
+   "msPerRun": 122.9,
+   "y0": 11532.840023435361,
+   "modelSource": "network",
+   "progressEvents": 2
+  }
+ },
+ "C_nocoi_after_sw": {
+  "crossOriginIsolated": false,
+  "sab": "undefined",
+  "controlled": false,
+  "url": "http://127.0.0.1:8780/drumextract/index.html?nocoi",
+  "registrations": 0
+ },
+ "D_blocked": {
+  "page": {
+   "crossOriginIsolated": false,
+   "sab": "undefined",
+   "controlled": false,
+   "url": "http://127.0.0.1:8780/drumextract/index.html"
+  },
+  "iso": {
+   "isolated": false,
+   "threads": 1,
+   "cores": 4,
+   "reason": "isolation service worker not active yet"
+  },
+  "ort": {
+   "type": "done",
+   "build": "wasm",
+   "iso": {
+    "isolated": false,
+    "threads": 1,
+    "cores": 4,
+    "reason": "page is not cross-origin isolated"
+   },
+   "numThreads": 1,
+   "workerIsolated": false,
+   "createMs": 377,
+   "msPerRun": 120.7,
+   "y0": 11532.840023435361,
+   "modelSource": "network",
+   "progressEvents": 2
+  }
+ },
+ "failures": []
+}
