@@ -66,6 +66,7 @@ export class AudioEngine {
     this._anchors = [];
     this.loop = null;            // {a, b} in seconds, or null
     this.loopLookahead = 0.25; this.hiddenLoopLookahead = 1.5;   // s; wraps are scheduled this far ahead
+    this.seamFade = 0.005;       // s; cross-fade at every seam (see _startSrc)
     this._loopTimer = null;
     this._listeners = new Set();
     // Pitch at speeds other than 1x. 'keep': each buffer track plays through its own time-stretcher node, driven
@@ -153,21 +154,32 @@ export class AudioEngine {
   }
 
   // --- sources
+  // Seams (loop wraps, queued switches, seeks and speed changes while playing) cross-fade over seamFade s, all of it
+  // before the seam: the new source starts that much early (from the audio just before `pos`) and is at full gain at
+  // `when`; the old one fades out and stops at `when`. A downbeat at the seam keeps its attack.
   _startSrc(t, when, pos, rate) {
     if (!t.buffer || pos >= t.buffer.duration) return;
     const src = new AudioBufferSourceNode(this.ctx, { buffer: t.buffer, playbackRate: rate });
-    src.connect(t.gain);
+    const pre = Math.max(0, Math.min(this.seamFade, pos / rate, when - this.ctx.currentTime - 0.001));
+    const fade = new GainNode(this.ctx, { gain: pre > 0 ? 0 : 1 });
+    if (pre > 0) { fade.gain.setValueAtTime(0, when - pre); fade.gain.linearRampToValueAtTime(1, when); }
+    src.connect(fade).connect(t.gain);
+    src.fade = fade; src.pre = pre;   // (tests read pre: the start call is pre s before `when`, from pos - pre * rate)
     src.startAt = when; src.stopAt = Infinity;
-    src.onended = () => { src.disconnect(); const i = t.srcs.indexOf(src); if (i >= 0) t.srcs.splice(i, 1); };
-    src.start(when, pos);
+    src.onended = () => { src.disconnect(); fade.disconnect(); const i = t.srcs.indexOf(src); if (i >= 0) t.srcs.splice(i, 1); };
+    src.start(when - pre, pos - pre * rate);
     t.srcs.push(src);
   }
-  // end t's sources at `when` (never later than an end already scheduled); ones that would start at or after it never play
+  // end t's sources at `when` (never later than an end already scheduled), fading out over the seamFade before it;
+  // ones that would start at or after it never play
   _stopTrack(t, when) {
     for (const s of t.srcs) {
       if (when >= s.stopAt) continue;
       s.stopAt = when;
-      try { s.stop(s.startAt >= when ? 0 : when); } catch (e) { /* already stopped */ }
+      if (s.startAt >= when) { try { s.stop(0); } catch (e) { /* already stopped */ } continue; }
+      const g = s.fade.gain, t0 = Math.max(this.ctx.currentTime, s.startAt, when - this.seamFade);
+      if (when > t0) { g.cancelScheduledValues(t0); g.setValueAtTime(1, t0); g.linearRampToValueAtTime(0, when); }
+      try { s.stop(when); } catch (e) { /* already stopped */ }
     }
     if (t.st?.node) t.st.node.schedule({ active: false, output: when, outputTime: when });
   }
@@ -676,14 +688,16 @@ export class Score {
       // waveform under the grid, on the same time->x mapping as the cells
       const wave = el(svg, 'path', { class: 'dx-wave' });
       const hitsG = el(svg, 'g', { class: 'dx-hits' });
-      // playhead: one line per row at x = 0, moved with a CSS transform (compositor only, sub-pixel)
-      const ph = el(svg, 'line', { x1: 0, x2: 0, y1: head - 4, y2: H - 2, class: 'dx-playhead', style: 'transform: translateX(-10px)' });
+      const ph = { y: head - 4, h: H - 2 - (head - 4) };   // the playhead's span in this row (drawn by this.phEl)
       const kcur = el(svg, 'rect', { x: -100, y: head, width: 0, height: this.laneH, rx: 2, class: 'dx-kcur' });   // keyboard cursor
       const handleG = el(svg, 'g', { class: 'dx-handles' });   // on top: the loop-edge handles take pointer events first
       this.container.appendChild(svg);
       const rbars = rowBars.map((cellsOfBar, j) => ({ bar: this.cells[cellsOfBar[0]].bar, x0: this.labelW + j * barW, x1: this.labelW + (j + 1) * barW }));
       this.rows.push({ svg, idx, ph, kcur, wave, hitsG, loopG, handleG, bars: rbars, x0: this.labelW, x1: xEnd, gi: b0, barW });
     }
+    // playhead: one HTML element over the rows, on its own compositor layer, moved with translate3d (no layout, no repaint)
+    this.phEl = document.createElement('div'); this.phEl.className = 'dx-playhead'; this.phEl.setAttribute('aria-hidden', 'true');
+    this.container.appendChild(this.phEl); this._ph = null; this.phX = null;
     this.barNums = bars.map(cs => this.cells[cs[0]].bar);
     this._drawWaves();
     this._drawLoop();
@@ -990,7 +1004,8 @@ export class Score {
     if (i >= 0 && pos >= this._cellEnd(i)) i = -1;      // past the end of the grid
     if (i !== this._cur) {
       const old = this._cur >= 0 ? this.rows[this.cellRow[this._cur]] : null;
-      if (old && (i < 0 || this.cellRow[i] !== this.cellRow[this._cur])) old.ph.style.transform = 'translateX(-10px)';   // jumps, no slide
+      if (i < 0) { this.phEl.style.visibility = 'hidden'; this._ph = null; this.phX = null; }
+      else if (!old || this.cellRow[i] !== this.cellRow[this._cur]) this._ph = null;   // another row: the playhead jumps, no slide
       if (i >= 0) {
         const row = this.rows[this.cellRow[i]];
         if (this.cellRow[i] !== this._curRow && this.follow && !this.dragging) this._scrollTo(row.svg);   // a loop drag owns the scroll
@@ -1002,7 +1017,13 @@ export class Score {
     if (i >= 0) {   // smooth playhead inside the cell
       const row = this.rows[this.cellRow[i]];
       const f = clamp((pos - T[i].t) / (this._cellEnd(i) - T[i].t), 0, 1);
-      row.ph.style.transform = `translateX(${(this.cellX[i] + f * this.cellW[i]).toFixed(2)}px)`;
+      if (!this._ph) {   // the row's place in the container: measured once per row change, not per frame
+        const c = this.container, cr = c.getBoundingClientRect(), r = row.svg.getBoundingClientRect();
+        this._ph = { left: r.left - cr.left - c.clientLeft + c.scrollLeft, top: r.top - cr.top - c.clientTop + c.scrollTop + row.ph.y };
+        this.phEl.style.height = `${row.ph.h}px`; this.phEl.style.visibility = 'visible';
+      }
+      this.phX = this.cellX[i] + f * this.cellW[i];
+      this.phEl.style.transform = `translate3d(${(this._ph.left + this.phX).toFixed(2)}px, ${this._ph.top.toFixed(1)}px, 0)`;
     }
     return i;
   }
@@ -1554,13 +1575,21 @@ export async function createPlayer(root, opts) {
     sm = { pos: p, t: now };
     return clamp(p, 0, engine.duration);
   };
-  let raf = 0;
+  let raf = 0, shownPos = '', shownSeek = -1, shownSec = -1;
   const frame = () => {
     engine.checkEnded();
     const pos = smoothPos();
     score.update(pos);
-    posLabel.textContent = `${fmt(pos)} / ${fmt(engine.duration)}`;
-    if (!dragging) { seekBar.value = pos; paint(seekBar); seekBar.setAttribute('aria-valuetext', fmt(pos)); }
+    // the label, the seek bar and its spoken value change a few times a second, not every frame (each write costs a
+    // style / layout / accessibility update)
+    const txt = `${fmt(pos)} / ${fmt(engine.duration)}`;
+    if (txt !== shownPos) { posLabel.textContent = txt; shownPos = txt; }
+    if (!dragging) {
+      const step = (engine.duration || 1) / 1000;
+      if (Math.abs(pos - shownSeek) >= step) { seekBar.value = pos; paint(seekBar); shownSeek = pos; }
+      const sec = Math.floor(pos);
+      if (sec !== shownSec) { seekBar.setAttribute('aria-valuetext', fmt(sec)); shownSec = sec; }
+    }
     raf = requestAnimationFrame(frame);
   };
   raf = requestAnimationFrame(frame);
